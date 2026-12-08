@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "cmssw": "CMSSW_10_6_30",
+  "scram_arch": "slc7_amd64_gcc700",
+  "dependencies": [
+    {
+      "name": "JHUGenMELA",
+      "commit": "2b6865f0bc266c344f20d935aa1f9d470fd870b1",
+      "patch": "AnalysisStep/data/hig25003/patches/JHUGenMELA.patch",
+      "sha256": "e18697a2d80e4675b6f714f7787b4a62eb9ac273c239289a0e033378194a16a4"
+    },
+    {
+      "name": "MelaAnalytics",
+      "commit": "c81ac33828aa053228cc0ffa97a17ce6907402be",
+      "patch": "AnalysisStep/data/hig25003/patches/MelaAnalytics.patch",
+      "sha256": "23dac468a02326245f90e91505efff66ab44ad4c5b1be5a0bbb9077007801cb0"
+    },
+    {
+      "name": "CommonLHETools",
+      "commit": "68861921babca0ec4cc4d4d72acd19424223af50",
+      "patch": "AnalysisStep/data/hig25003/patches/CommonLHETools.patch",
+      "sha256": "b4447b8a70115a9eda63398c415d2029ecc0bbe7feede52f41e5062cfae3ab27"
+    }
+  ],
+  "mela_build_file": "AnalysisStep/data/JHUGenMELA_BuildFile_tsculac.xml"
+}

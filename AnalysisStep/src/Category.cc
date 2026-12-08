@@ -306,6 +306,52 @@ extern "C" int categoryMor18(
 
 }
 
+extern "C" int categoryHIG25003(
+			     int nExtraLep,
+			     int nCleanedJetsPt30,
+			     int nCleanedJetsPt30BTagged_bTagSF,
+			     float p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+			     float p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+			     float p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+			     float p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+			     float p_HadWH_mavjj_JECNominal,
+			     float p_HadWH_mavjj_true_JECNominal,
+			     float p_HadZH_mavjj_JECNominal,
+			     float p_HadZH_mavjj_true_JECNominal,
+			     float ZZMass
+			     )
+{
+  float D_VBF2j = -2;
+  float D_WHh = -2;
+  float D_ZHh = -2;
+
+  if (nCleanedJetsPt30 >= 2) {
+    D_VBF2j = DVBF2j_ME(p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                        p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                        ZZMass);
+    D_WHh = DWHh_ME(p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                    p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                    p_HadWH_mavjj_JECNominal,
+                    p_HadWH_mavjj_true_JECNominal,
+                    ZZMass);
+    D_ZHh = DZHh_ME(p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                    p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                    p_HadZH_mavjj_JECNominal,
+                    p_HadZH_mavjj_true_JECNominal,
+                    ZZMass);
+  }
+
+  const bool exactlyFourLeptons = (nExtraLep == 0);
+  const bool vbfJetTopology = (((nCleanedJetsPt30 == 2 || nCleanedJetsPt30 == 3) && nCleanedJetsPt30BTagged_bTagSF <= 1)
+                               || (nCleanedJetsPt30 >= 4 && nCleanedJetsPt30BTagged_bTagSF == 0));
+  const bool vhJetTopology = (nCleanedJetsPt30 == 2 || nCleanedJetsPt30 == 3
+                              || (nCleanedJetsPt30 >= 4 && nCleanedJetsPt30BTagged_bTagSF == 0));
+
+  if (exactlyFourLeptons && vbfJetTopology && D_VBF2j > 0.5) return VBFTaggedHIG25003;
+  if (exactlyFourLeptons && vhJetTopology && (D_WHh > 0.5 || D_ZHh > 0.5)) return VHTaggedHIG25003;
+  return UntaggedHIG25003;
+}
+
 extern "C" int stage1_reco_1p1(
                            int Njets,
                            float mjj,

@@ -15,6 +15,7 @@
 #include <DataFormats/PatCandidates/interface/CompositeCandidate.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace Comparators {
@@ -61,7 +62,7 @@ namespace Comparators {
       if (std::abs(cand_i.mass()-cand_j.mass())<1e-4) { // tolerance: 100 keV
 	// Check same FS, and that candidate is SF, OS.
 	int c_i = cand_i.userFloat("candChannel");
-	int c_j = cand_i.userFloat("candChannel");
+	int c_j = cand_j.userFloat("candChannel");
 	if (c_i==c_j && (c_i==28561||c_j==14641)) return true;
       }
       return false;
@@ -73,6 +74,26 @@ namespace Comparators {
       const double m_max=130.;
       double m =cand.mass();
       return (m>m_min&&m<m_max);
+    }
+
+    double bestCandSignalProbability(const pat::CompositeCandidate& cand) const {
+      if (cand.hasUserFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen")) {
+        return cand.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen");
+      }
+      if (cand.hasUserFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM")) {
+        return cand.userFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM");
+      }
+      return -1.;
+    }
+
+    double bestCandKD(const pat::CompositeCandidate& cand) const {
+      const double ps = bestCandSignalProbability(cand);
+      if (ps < 0. || !cand.hasUserFloat("p_QQB_BKG_MCFM")) return -1.;
+
+      const double pb = cand.userFloat("p_QQB_BKG_MCFM");
+      const double denom = ps + pb;
+      if (denom <= 0.) return -1.;
+      return ps / denom;
     }
 
     virtual bool operator() (int i, int j){
@@ -91,8 +112,11 @@ namespace Comparators {
       // choose based on legacy logic
       else if (theType==byBestKD) {
 	if (isEquivalent(cand_i,cand_j)) return bestZ1bestZ2(cand_i,cand_j); //same 4 leptons, different pairing
-	double KD_i = cand_i.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen")/( cand_i.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen") + cand_i.userFloat("p_QQB_BKG_MCFM") );
-	double KD_j = cand_j.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen")/( cand_j.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen") + cand_j.userFloat("p_QQB_BKG_MCFM") );
+	double KD_i = bestCandKD(cand_i);
+	double KD_j = bestCandKD(cand_j);
+	if (KD_i < 0. && KD_j < 0.) return bestZ1bestZ2(cand_i,cand_j);
+	if (KD_i < 0.) return false;
+	if (KD_j < 0.) return true;
 	return (KD_i>KD_j);
       } // end of byBestKD
 
@@ -101,25 +125,39 @@ namespace Comparators {
 	// FIXME: This is just a temporary implementation for tests!!
 	// FIXME: Note that pzh_VAJHU can in some case be defined only for one of the two candidates (because of FSR/isolation).
 	// The comparison of KD does not make much sense in that case...
-	double ps_i = cand_i.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen");
+	double ps_i = bestCandSignalProbability(cand_i);
+	if (ps_i < 0.) ps_i = 0.;
 	double pszh_i = 1.;
 	if (pszh_i>0) ps_i *= pszh_i;
 
-	double ps_j = cand_j.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen");
+	double ps_j = bestCandSignalProbability(cand_j);
+	if (ps_j < 0.) ps_j = 0.;
 	double pszh_j = 1.;
 	if (pszh_j>0) ps_j *= pszh_j;
 
-	double KD_i = ps_i/( ps_i + cand_i.userFloat("p_QQB_BKG_MCFM") );
-	double KD_j = ps_j/( ps_j + cand_j.userFloat("p_QQB_BKG_MCFM") );
+	double KD_i = -1.;
+	double KD_j = -1.;
+	if (cand_i.hasUserFloat("p_QQB_BKG_MCFM") && ps_i + cand_i.userFloat("p_QQB_BKG_MCFM") > 0.) {
+	  KD_i = ps_i/( ps_i + cand_i.userFloat("p_QQB_BKG_MCFM") );
+	}
+	if (cand_j.hasUserFloat("p_QQB_BKG_MCFM") && ps_j + cand_j.userFloat("p_QQB_BKG_MCFM") > 0.) {
+	  KD_j = ps_j/( ps_j + cand_j.userFloat("p_QQB_BKG_MCFM") );
+	}
 
 	if (isEquivalent(cand_i,cand_j)) return bestZ1bestZ2(cand_i,cand_j);
+	else if (KD_i < 0. && KD_j < 0.) return bestZ1bestZ2(cand_i,cand_j);
+	else if (KD_i < 0.) return false;
+	else if (KD_j < 0.) return true;
 	else return (KD_i>KD_j);
       } // end of byBestKD_VH
 
 
       else if (theType==byBestPsig) {
 	if (isEquivalent(cand_i,cand_j)) return bestZ1bestZ2(cand_i,cand_j); //same 4 leptons, different pairing
-	return (cand_i.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen")>cand_j.userFloat("p_GG_SIG_ghg2_1_ghz1_1_JHUGen"));
+	double ps_i = bestCandSignalProbability(cand_i);
+	double ps_j = bestCandSignalProbability(cand_j);
+	if (ps_i < 0. && ps_j < 0.) return bestZ1bestZ2(cand_i,cand_j);
+	return (ps_i>ps_j);
       }
 
       else if (theType==byMHWindow) {

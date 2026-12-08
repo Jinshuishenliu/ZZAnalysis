@@ -1,160 +1,58 @@
-// Include classes
 #include <ZZAnalysis/AnalysisStep/test/ZpXEstimation/include/FakeRates.h>
+#include <cmath>
+#include <stdexcept>
 
-using namespace std;
-
-// Constructor
-//===============================================
-FakeRates::FakeRates( TString input_file_FR_name )
+FakeRates::FakeRates(TString filename): input_file_FR(TFile::Open(filename))
 {
- 
-   input_file_FR = new TFile(input_file_FR_name);
-
-   // for OS FR files
-   if (input_file_FR_name.Contains("OS"))
-   {
-      g_FR_mu_EB = (TGraph*)input_file_FR->Get("FR_OS_muon_EB");
-      g_FR_mu_EE = (TGraph*)input_file_FR->Get("FR_OS_muon_EE");
-      g_FR_e_EB  = (TGraph*)input_file_FR->Get("FR_OS_electron_EB");
-      g_FR_e_EE  = (TGraph*)input_file_FR->Get("FR_OS_electron_EE");
-   }
-   
-   // for SS FR files
-   if (input_file_FR_name.Contains("SS"))
-   {
-      g_FR_mu_EB = (TGraph*)input_file_FR->Get("FR_SS_muon_EB");
-      g_FR_mu_EE = (TGraph*)input_file_FR->Get("FR_SS_muon_EE");
-      g_FR_e_EB  = (TGraph*)input_file_FR->Get("FR_SS_electron_EB");
-      g_FR_e_EE  = (TGraph*)input_file_FR->Get("FR_SS_electron_EE");
-   }
-
+   if (!input_file_FR || input_file_FR->IsZombie())
+      throw std::runtime_error("Cannot open fake-rate file: " + std::string(filename.Data()));
+   const TString prefix = filename.Contains("OS") ? "FR_OS_" : filename.Contains("SS") ? "FR_SS_" : "";
+   if (prefix.IsNull()) throw std::runtime_error("Fake-rate filename must identify OS or SS");
+   g_FR_mu_EB = dynamic_cast<TGraph*>(input_file_FR->Get(prefix + "muon_EB"));
+   g_FR_mu_EE = dynamic_cast<TGraph*>(input_file_FR->Get(prefix + "muon_EE"));
+   g_FR_e_EB = dynamic_cast<TGraph*>(input_file_FR->Get(prefix + "electron_EB"));
+   g_FR_e_EE = dynamic_cast<TGraph*>(input_file_FR->Get(prefix + "electron_EE"));
+   if (!g_FR_mu_EB || !g_FR_mu_EE || !g_FR_e_EB || !g_FR_e_EE)
+      throw std::runtime_error("Missing fake-rate graphs in " + std::string(filename.Data()));
 }
-//===============================================
 
+FakeRates::~FakeRates() { delete input_file_FR; }
 
-
-//======================
-FakeRates::~FakeRates() {}
-//======================
-
-
-
-//==================================================================
-float FakeRates::GetFakeRate(float lep_Pt, float lep_eta, int lep_ID)
+float FakeRates::getRate(float pt, float eta, int id, int variation)
 {
-
-   float my_lep_Pt = lep_Pt >= 80. ? 79. : lep_Pt;
-   int   my_lep_ID = abs(lep_ID);
-
-   int bin = 0;
-   if ( my_lep_Pt > 5 && my_lep_Pt <= 7 ) bin = 0;
-   else if ( my_lep_Pt >  7 && my_lep_Pt <= 10 ) bin = 1;
-   else if ( my_lep_Pt > 10 && my_lep_Pt <= 20 ) bin = 2;
-   else if ( my_lep_Pt > 20 && my_lep_Pt <= 30 ) bin = 3;
-   else if ( my_lep_Pt > 30 && my_lep_Pt <= 40 ) bin = 4;
-   else if ( my_lep_Pt > 40 && my_lep_Pt <= 50 ) bin = 5;
-   else if ( my_lep_Pt > 50 && my_lep_Pt <= 80 ) bin = 6;
-   
-   if ( fabs(my_lep_ID) == 11 ) bin = bin-1; // there is no [5, 7] bin in the electron fake rate
-
-   if ( my_lep_ID == 11 )
-   {
-      if ( fabs(lep_eta) < 1.479 )
-         return (g_FR_e_EB->GetY())[bin];
-      else
-         return (g_FR_e_EE->GetY())[bin];
+   const int flavour = std::abs(id);
+   if (!std::isfinite(pt) || !std::isfinite(eta) ||
+       (flavour != 11 && flavour != 13) || pt <= (flavour == 11 ? 7.f : 5.f))
+      throw std::runtime_error("Fake-rate lookup outside the lepton acceptance");
+   TGraph* graph = flavour == 11 ? (std::abs(eta) < 1.479 ? g_FR_e_EB : g_FR_e_EE)
+                                : (std::abs(eta) < 1.2 ? g_FR_mu_EB : g_FR_mu_EE);
+   int bin = -1;
+   bool intervals = graph->GetN() > 0;
+   for (int index = 0; index < graph->GetN(); ++index) intervals = intervals && graph->GetErrorX(index) > 0.;
+   if (intervals) {
+      for (int index = 0; index < graph->GetN(); ++index) {
+         const double low = graph->GetX()[index] - graph->GetErrorX(index);
+         const double high = graph->GetX()[index] + graph->GetErrorX(index);
+         if (!std::isfinite(low) || !std::isfinite(high) || high <= low ||
+             (index > 0 && std::abs(low - graph->GetX()[index - 1] - graph->GetErrorX(index - 1)) > 1.e-5))
+            throw std::runtime_error("Invalid or noncontiguous fake-rate graph intervals");
+         if (pt >= low && (pt < high || index == graph->GetN() - 1)) bin = index;
+      }
+   } else {
+      const float boundaries[] = {7.f, 10.f, 20.f, 30.f, 40.f, 50.f};
+      if (graph->GetN() != (flavour == 11 ? 6 : 7))
+         throw std::runtime_error("Fake-rate graph needs explicit intervals or the legacy bin count");
+      bin = 0;
+      while (bin < 6 && pt >= boundaries[bin]) ++bin;
+      if (flavour == 11) --bin;
    }
-   else if ( my_lep_ID == 13 )
-   {
-      if ( fabs(lep_eta) < 1.2 )
-         return (g_FR_mu_EB->GetY())[bin];
-      else
-         return (g_FR_mu_EE->GetY())[bin];
-   }
-   else
-   {
-      cout << "[ERROR] Wrong lepton ID: " << my_lep_ID << endl;
-      return 0;
-   }
+   if (bin < 0 || bin >= graph->GetN()) throw std::runtime_error("Fake-rate graph bin is missing");
+   const double value = graph->GetY()[bin] + variation * graph->GetErrorY(bin);
+   if (!std::isfinite(value) || value < 0. || value >= 1.)
+      throw std::runtime_error("Invalid fake rate or variation: require finite 0 <= f < 1 before f/(1-f)");
+   return value;
 }
-//==================================================================
 
-//==================================================================
-float FakeRates::GetFakeRate_Up(float lep_Pt, float lep_eta, int lep_ID)
-{
-
-   float my_lep_Pt = lep_Pt >= 80. ? 79. : lep_Pt;
-   int   my_lep_ID = abs(lep_ID);
-
-   int bin = 0;
-   if ( my_lep_Pt > 5 && my_lep_Pt <= 7 ) bin = 0;
-   else if ( my_lep_Pt >  7 && my_lep_Pt <= 10 ) bin = 1;
-   else if ( my_lep_Pt > 10 && my_lep_Pt <= 20 ) bin = 2;
-   else if ( my_lep_Pt > 20 && my_lep_Pt <= 30 ) bin = 3;
-   else if ( my_lep_Pt > 30 && my_lep_Pt <= 40 ) bin = 4;
-   else if ( my_lep_Pt > 40 && my_lep_Pt <= 50 ) bin = 5;
-   else if ( my_lep_Pt > 50 && my_lep_Pt <= 80 ) bin = 6;
-	
-   if ( fabs(my_lep_ID) == 11 ) bin = bin-1; // there is no [5, 7] bin in the electron fake rate
-
-   if ( my_lep_ID == 11 )
-   {
-      if ( fabs(lep_eta) < 1.479 )
-         return (g_FR_e_EB->GetY())[bin] + g_FR_e_EB->GetErrorY(bin);
-      else
-         return (g_FR_e_EE->GetY())[bin] + g_FR_e_EE->GetErrorY(bin);
-   }
-   else if ( my_lep_ID == 13 )
-   {
-      if ( fabs(lep_eta) < 1.2 )
-         return (g_FR_mu_EB->GetY())[bin] + g_FR_mu_EB->GetErrorY(bin);
-      else
-         return (g_FR_mu_EE->GetY())[bin] + g_FR_mu_EE->GetErrorY(bin);
-   }
-   else
-   {
-      cout << "[ERROR] Wrong lepton ID: " << my_lep_ID << endl;
-      return 0;
-   }
-}
-//==================================================================
-
-//==================================================================
-float FakeRates::GetFakeRate_Dn(float lep_Pt, float lep_eta, int lep_ID)
-{
-
-   float my_lep_Pt = lep_Pt >= 80. ? 79. : lep_Pt;
-   int   my_lep_ID = abs(lep_ID);
-
-   int bin = 0;
-   if ( my_lep_Pt > 5 && my_lep_Pt <= 7 ) bin = 0;
-   else if ( my_lep_Pt >  7 && my_lep_Pt <= 10 ) bin = 1;
-   else if ( my_lep_Pt > 10 && my_lep_Pt <= 20 ) bin = 2;
-   else if ( my_lep_Pt > 20 && my_lep_Pt <= 30 ) bin = 3;
-   else if ( my_lep_Pt > 30 && my_lep_Pt <= 40 ) bin = 4;
-   else if ( my_lep_Pt > 40 && my_lep_Pt <= 50 ) bin = 5;
-   else if ( my_lep_Pt > 50 && my_lep_Pt <= 80 ) bin = 6;
-	
-   if ( fabs(my_lep_ID) == 11 ) bin = bin-1; // there is no [5, 7] bin in the electron fake rate
-
-   if ( my_lep_ID == 11 )
-   {
-      if ( fabs(lep_eta) < 1.479 )
-         return (g_FR_e_EB->GetY())[bin] - g_FR_e_EB->GetErrorY(bin);
-      else
-         return (g_FR_e_EE->GetY())[bin] - g_FR_e_EE->GetErrorY(bin);
-   }
-   else if ( my_lep_ID == 13 )
-   {
-      if ( fabs(lep_eta) < 1.2 )
-         return (g_FR_mu_EB->GetY())[bin] - g_FR_mu_EB->GetErrorY(bin);
-      else
-         return (g_FR_mu_EE->GetY())[bin] - g_FR_mu_EE->GetErrorY(bin);
-   }
-   else
-   {
-      cout << "[ERROR] Wrong lepton ID: " << my_lep_ID << endl;
-      return 0;
-   }
-}
-//==================================================================
+float FakeRates::GetFakeRate(float pt, float eta, int id) { return getRate(pt, eta, id, 0); }
+float FakeRates::GetFakeRate_Up(float pt, float eta, int id) { return getRate(pt, eta, id, 1); }
+float FakeRates::GetFakeRate_Dn(float pt, float eta, int id) { return getRate(pt, eta, id, -1); }

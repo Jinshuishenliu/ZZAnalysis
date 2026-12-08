@@ -1,5 +1,7 @@
 // Include classes
 #include <ZZAnalysis/AnalysisStep/test/ZpXEstimation/include/SSmethod.h>
+#include <ZZAnalysis/AnalysisStep/interface/HIG25003LeptonSelection.h>
+#include <memory>
 
 // Constructor
 //============================================================
@@ -9,6 +11,8 @@ SSmethod::SSmethod():Tree()
    _current_final_state = -999;
    _current_category = -999;
    _current_category_stxs = -999;
+   _fit_min = 70.;
+   _fit_max = 800.;
 	
    _s_process.push_back("Data");
    _s_process.push_back("WZ");
@@ -25,38 +29,14 @@ SSmethod::SSmethod():Tree()
    _s_final_state.push_back("2mu2e");
    _s_final_state.push_back("4l");
    
-   _s_category.push_back("UnTagged");
-   _s_category.push_back("VBF1jTagged");
-   _s_category.push_back("VBF2jTagged");
-   _s_category.push_back("VHLeptTagged");
-   _s_category.push_back("VHHadrTagged");
-   _s_category.push_back("ttHLeptTagged");
-   _s_category.push_back("ttHHadrTagged");
-   _s_category.push_back("VHMETTagged");
+   _s_category.push_back("Untagged");
+   _s_category.push_back("VBFTagged");
+   _s_category.push_back("VHTagged");
    _s_category.push_back("Inclusive");
    
-   _s_category_stxs.push_back("ggH_0J_PTH_0_10");
-   _s_category_stxs.push_back("ggH_0J_PTH_10_200");
-   _s_category_stxs.push_back("ggH_1J_PTH_0_60");
-   _s_category_stxs.push_back("ggH_1J_PTH_60_120");
-   _s_category_stxs.push_back("ggH_1J_PTH_120_200");
-   _s_category_stxs.push_back("ggH_2J_PTH_0_60");
-   _s_category_stxs.push_back("ggH_2J_PTH_60_120");
-   _s_category_stxs.push_back("ggH_2J_PTH_120_200");
-   _s_category_stxs.push_back("ggH_PTH_200");
-   _s_category_stxs.push_back("ggH_VBF");
-   _s_category_stxs.push_back("VBF_1j");
-   _s_category_stxs.push_back("VBF_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_350_700_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_GT700_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_GT350_3j");
-   _s_category_stxs.push_back("VBF_GT200_2J");
-   _s_category_stxs.push_back("VH_Had");
-   _s_category_stxs.push_back("VBF_rest_VH");
-   _s_category_stxs.push_back("VH_lep_0_150");
-   _s_category_stxs.push_back("VH_Lep_GT150");
-   _s_category_stxs.push_back("ttH_Lep");
-   _s_category_stxs.push_back("ttH_Had");
+   _s_category_stxs.push_back("Untagged");
+   _s_category_stxs.push_back("VBFTagged");
+   _s_category_stxs.push_back("VHTagged");
    _s_category_stxs.push_back("Inclusive");
    
    
@@ -108,7 +88,7 @@ void SSmethod::Calculate_SSOS_Ratio( TString input_file_data_name, TString input
    input_file_MC   = TFile::Open( input_file_MC_name);
    
    hCounters = (TH1F*)input_file_MC->Get("CRZLLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    //Loop over data CR to get the number of events in OS and SS
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
@@ -140,33 +120,20 @@ void SSmethod::Calculate_SSOS_Ratio( TString input_file_data_name, TString input
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
       
       if ((test_bit(CRflag, CRZLLss))) _N_SS_events[_current_final_state][_current_category_stxs]+=1.0;
       if ((test_bit(CRflag, CRZLLos_2P2F)) || (test_bit(CRflag, CRZLLos_3P1F))) _N_OS_events[_current_final_state][_current_category_stxs]+=1.0;
@@ -207,33 +174,20 @@ void SSmethod::Calculate_SSOS_Ratio( TString input_file_data_name, TString input
             jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
          }
 	 
-	 _current_category = categoryMor18(  nExtraLep,
-					     nExtraZ,
-					     nCleanedJetsPt30,
-					     nCleanedJetsPt30BTagged_bTagSF,
-					     jetQGL,
-					     p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					     p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					     p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					     p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					     pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					     p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					     p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					     p_HadWH_mavjj_JECNominal,
-					     p_HadWH_mavjj_true_JECNominal,
-					     p_HadZH_mavjj_JECNominal,
-					     p_HadZH_mavjj_true_JECNominal,
-					     jetPhi,
-					     ZZMass,
-					     PFMET,
-					     false,// Use VHMET category
-					     false);// Use QG tagging
+	 _current_category = categoryHIG25003(nExtraLep,
+					      nCleanedJetsPt30,
+					      nCleanedJetsPt30BTagged_bTagSF,
+					      p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+					      p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+					      p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+					      p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+					      p_HadWH_mavjj_JECNominal,
+					      p_HadWH_mavjj_true_JECNominal,
+					      p_HadZH_mavjj_JECNominal,
+					      p_HadZH_mavjj_true_JECNominal,
+					      ZZMass);
          
-	 _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-						    DiJetMass,
-						    ZZPt,
-						    _current_category,
-						    ZZjjPt);
+	 _current_category_stxs = _current_category;
          
          _k_factor = calculate_K_factor(input_file_data_name);
          _event_weight = (_lumi * 1000 * xsec * _k_factor * overallEventWeight * L1prefiringWeight) / gen_sum_weights;
@@ -304,7 +258,7 @@ void SSmethod::FillFRHistos( TString input_file_data_name )
    input_file_data = TFile::Open(input_file_data_name);
    
    hCounters = (TH1F*)input_file_data->Get("CRZLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    input_tree_data = (TTree*)input_file_data->Get("CRZLTree/candTree");
    Init( input_tree_data, input_file_data_name , false);
@@ -354,9 +308,8 @@ void SSmethod::FillFRHistos( TString input_file_data_name )
       else if ( Z1Mass > 120. ) {(fabs(LepLepId->at(2)) == 11) ? _failZ1MassCut[Settings::ele]++ : _failZ1MassCut[Settings::mu]++; continue;}
       else if ( (LepPt->at(0) > LepPt->at(1)) && (LepPt->at(0) < 20. || LepPt->at(1) < 10.) ) {(fabs(LepLepId->at(2)) == 11) ? _failLepPtCut[Settings::ele]++ : _failLepPtCut[Settings::mu]++; continue;}
       else if ( (LepPt->at(1) > LepPt->at(0)) && (LepPt->at(1) < 20. || LepPt->at(0) < 10.) ) {(fabs(LepLepId->at(2)) == 11) ? _failLepPtCut[Settings::ele]++ : _failLepPtCut[Settings::mu]++; continue;}
-      else if ( (fabs(LepEta->at(2)) > 2.5 )) {(fabs(LepLepId->at(2)) == 11) ? _failEtaCut[Settings::ele]++ : _failEtaCut[Settings::mu]++; continue;}
-      else if ( (LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) && (fabs(LepLepId->at(2)) == 11)) { _failSipVtxCut[Settings::ele]++; continue;} // Included dxy/dz cuts for ele
-      else if ( (LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) && (fabs(LepLepId->at(2)) == 13)) { _failSipVtxCut[Settings::mu]++; continue;}  // Included dxy/dz cuts for mu
+      else if (!passHIG25003LeptonAcceptance(LepLepId->at(2), LepPt->at(2), LepEta->at(2))) {(fabs(LepLepId->at(2)) == 11) ? _failEtaCut[Settings::ele]++ : _failEtaCut[Settings::mu]++; continue;}
+      else if (!passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2))) {(fabs(LepLepId->at(2)) == 11) ? _failSipVtxCut[Settings::ele]++ : _failSipVtxCut[Settings::mu]++; continue;}
       // NB: Included SIP cut on muons that was removed when it was included in the muon BDT                                                        
       else if ( PFMET > 25. ) {(fabs(LepLepId->at(2)) == 11) ? _failMETCut[Settings::ele]++ : _failMETCut[Settings::mu]++; continue;}
 
@@ -430,7 +383,7 @@ void SSmethod::FillDataMCPlots( TString input_file_data_name )
 {
    input_file_data = TFile::Open( input_file_data_name);
    hCounters = (TH1F*)input_file_data->Get("CRZLLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
    Init( input_tree_data, input_file_data_name , true);
@@ -465,33 +418,20 @@ void SSmethod::FillDataMCPlots( TString input_file_data_name )
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
 
       
       _k_factor = calculate_K_factor(input_file_data_name);
@@ -512,7 +452,7 @@ void SSmethod::FillDataMCPlots( TString input_file_data_name )
 void SSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_file_FR_name )
 {
    
-   FakeRates *FR = new FakeRates( input_file_FR_name );
+   std::unique_ptr<FakeRates> FR(new FakeRates(input_file_FR_name));
    
    input_file_data = TFile::Open( input_file_data_name);
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
@@ -541,9 +481,10 @@ void SSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_fi
       //nevents_CRLLSS += 1;
 
       // Included SIP and dxy/dz cuts for 3rd and 4th lepton                
-      if ( fabs(LepEta->at(2)) > 2.5 || fabs(LepEta->at(3)) > 2.5) {continue;}
-      if ( (LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) ) {continue;} // Included dxy/dz cuts for 3rd LEPTON (ele and mu)             
-      if ( (LepSIP->at(3) > 4. || Lepdxy->at(3) > 0.5 || Lepdz->at(3) > 1.0) ) {continue;} // Included dxy/dz cuts for 4th LEPTON (ele and mu)                     
+      if (!passHIG25003LeptonAcceptance(LepLepId->at(2), LepPt->at(2), LepEta->at(2)) ||
+          !passHIG25003LeptonAcceptance(LepLepId->at(3), LepPt->at(3), LepEta->at(3))) continue;
+      if (!passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2)) ||
+          !passHIG25003LeptonVertex(LepSIP->at(3), Lepdxy->at(3), Lepdz->at(3))) continue;
 
       if ( ZZMass < 70. ) continue;
 
@@ -559,33 +500,20 @@ void SSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_fi
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
       
       
       _k_factor = calculate_K_factor(input_file_data_name);
@@ -758,6 +686,8 @@ void SSmethod::SaveFRHistos( TString file_name, bool subtractWZ, bool remove_neg
    // Copy data histos to total histos, if there is no WZ subtraction this is the final histo for fake rate calculation
    for (int i_flav = 0; i_flav < num_of_flavours; i_flav++)
    {
+      passing[Settings::Total][i_flav]->Reset();
+      failing[Settings::Total][i_flav]->Reset();
       passing[Settings::Total][i_flav]->Add(passing[Settings::Data][i_flav], 1.);
       failing[Settings::Total][i_flav]->Add(failing[Settings::Data][i_flav], 1.);
    }
@@ -888,6 +818,14 @@ void SSmethod::SaveZXHistos( TString file_name )
 //===============================================================
 void SSmethod::FillZXInclusive( )
 {
+   for (int region = 0; region < num_of_regions_ss; ++region) {
+      for (int process = 0; process < Settings::Total; ++process) {
+         for (int finalState = 0; finalState <= Settings::fs4l; ++finalState)
+            histos_ZX[region][process][finalState][Settings::inclusive_stxs]->Reset();
+         for (int category = 0; category < Settings::inclusive_stxs; ++category)
+            histos_ZX[region][process][Settings::fs4l][category]->Reset();
+      }
+   }
    for (int i_reg = 0; i_reg < num_of_regions_ss; i_reg ++)
    {
       for (int i_proc = 0; i_proc < Settings::Total; i_proc++)
@@ -1177,7 +1115,7 @@ void SSmethod::Calculate_FR_nMissingHits( TString input_file_data_name, TGraphEr
 	input_file_data = TFile::Open( input_file_data_name);
 	
 	hCounters = (TH1F*)input_file_data->Get("CRZLTree/Counters");
-	gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+	gen_sum_weights = hCounters->GetBinContent(40);
 	
 	input_tree_data = (TTree*)input_file_data->Get("CRZLTree/candTree");
 	Init( input_tree_data, input_file_data_name , false);
@@ -1213,7 +1151,7 @@ void SSmethod::Calculate_FR_nMissingHits( TString input_file_data_name, TGraphEr
 		if ( abs(LepLepId->at(2)) != 11 ) continue; // only electrons
 		if ( (LepPt->at(0) > LepPt->at(1)) && (LepPt->at(0) < 20. || LepPt->at(1) < 10.) ) continue;
 		if ( (LepPt->at(1) > LepPt->at(0)) && (LepPt->at(1) < 20. || LepPt->at(0) < 10.) ) continue;
-		if ( LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) continue;
+		if (!passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2))) continue;
 		if ( PFMET > 25. ) continue;
 		else
 		{
@@ -1346,7 +1284,7 @@ void SSmethod::Correct_Final_FR( TString input_file_data_name)
 	input_file_data = TFile::Open( input_file_data_name);
 	
 	hCounters = (TH1F*)input_file_data->Get("CRZLLTree/Counters");
-	gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+	gen_sum_weights = hCounters->GetBinContent(40);
 	
 	input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
 	Init( input_tree_data, input_file_data_name , true);
@@ -1713,13 +1651,13 @@ void SSmethod::FitZX( TString variable_name, TString folder )
 			gStyle->SetStatW(0.2);
 			gStyle->SetStatH(0.1);
 			
-			fit_function = new TF1("fit_function","[0]*TMath::Landau(x, [1], [2])",70,800);
+			fit_function = new TF1("fit_function","[0]*TMath::Landau(x, [1], [2])",_fit_min,_fit_max);
 			fit_function->SetParNames("Constant","MPV","#sigma");
 			fit_function->SetParameter(0,1.);
 			fit_function->SetParameter(1,100.);
 			fit_function->SetParameter(2,10.);
 
-			histos_ZX[Settings::regZLL][Settings::Data][i_fs][i_cat]->Fit("fit_function");
+			histos_ZX[Settings::regZLL][Settings::Data][i_fs][i_cat]->Fit("fit_function", "R");
 			histos_ZX[Settings::regZLL][Settings::Data][i_fs][i_cat]->Draw("");
 			
          // Draw lumi
@@ -1778,6 +1716,14 @@ void SSmethod::Set_pT_binning(int size, float *bins)
 void SSmethod::SetLumi(float lumi)
 {
    _lumi = lumi;
+}
+//===============================================================
+
+//===============================================================
+void SSmethod::SetFitRange(float fit_min, float fit_max)
+{
+   _fit_min = fit_min;
+   _fit_max = fit_max;
 }
 //===============================================================
 

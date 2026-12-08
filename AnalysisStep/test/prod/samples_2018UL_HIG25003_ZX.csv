@@ -1,0 +1,6 @@
+identifier,process,crossSection=-1,BR=1,execute=True,dataset,prefix,pattern,splitLevel,::variables,::pyFragments,comment
+
+### 2018 UL data-driven Z+X support MC; final Z+X is still estimated from data CRs
+WZTo3LNu,,5.223,,,/WZTo3LNu_TuneCP5_13TeV-amcatnloFXFX-pythia8/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1-v2/MINIAODSIM,dbs,,4,GENXSEC=5.223;GENBR=1;PROCESS_CR=True;ADDZTREE=False;LEPTON_SETUP=2018;Z1_MASS_MIN=12;M4L_ANALYSIS_MIN=220;JET_MIN_PT=20;STORE_LHE_RAW_WEIGHTS=True,RecoProbabilities_HIG25003.py,
+TTTo2L2Nu,,72.1,,,/TTTo2L2Nu_TuneCP5_13TeV-powheg-pythia8/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1-v1/MINIAODSIM,dbs,,1,GENXSEC=72.1;GENBR=1;PROCESS_CR=True;ADDZTREE=False;LEPTON_SETUP=2018;Z1_MASS_MIN=12;M4L_ANALYSIS_MIN=220;JET_MIN_PT=20;STORE_LHE_RAW_WEIGHTS=True,RecoProbabilities_HIG25003.py,
+DYJetsToLL_M50,,7181,,,/DYJetsToLL_M-50_TuneCP5_13TeV-amcatnloFXFX-pythia8/RunIISummer20UL18MiniAODv2-106X_upgrade2018_realistic_v16_L1v1-v2/MINIAODSIM,dbs,,4,GENXSEC=7181;GENBR=1;PROCESS_CR=True;ADDZTREE=False;LEPTON_SETUP=2018;Z1_MASS_MIN=12;M4L_ANALYSIS_MIN=220;JET_MIN_PT=20;STORE_LHE_RAW_WEIGHTS=True,RecoProbabilities_HIG25003.py,

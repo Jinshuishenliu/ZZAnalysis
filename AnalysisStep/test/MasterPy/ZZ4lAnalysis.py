@@ -24,6 +24,11 @@ declareDefault("DATA_TAG", "ReReco", globals())
 
 #Optional name of the sample/dataset being analyzed
 declareDefault("SAMPLENAME", "", globals())
+declareDefault("RUN_HTXS", IsMC and SAMPLENAME.startswith(("ggH", "VBFH", "WplusH", "WminusH", "ZH", "ttH", "bbH", "tqH", "tHW")), globals())
+if RUN_HTXS and not IsMC:
+    raise ValueError("RUN_HTXS requires IsMC=True")
+if globals().get("APPLY_QCD_GGF_UNCERT", False) and not RUN_HTXS:
+    raise ValueError("APPLY_QCD_GGF_UNCERT requires RUN_HTXS=True")
 
 #Apply muon scale correction
 declareDefault("APPLYMUCORR", True, globals())
@@ -51,6 +56,17 @@ declareDefault("SELSETUP", "allCutsAtOncePlusSmart", globals())
 
 #Best candidate comparator (see interface/Comparators.h)
 declareDefault("BESTCANDCOMPARATOR", "byBestKD", globals())
+
+# Minimum m4l for the analysis region. Keep the inclusive HZZ default at 70 GeV;
+# offshell productions can set this to 220 from the sample CSV.
+declareDefault("M4L_ANALYSIS_MIN", 70, globals())
+declareDefault("Z1_MASS_MIN", 40, globals())
+if not 12 <= Z1_MASS_MIN < 120:
+    raise ValueError("Z1_MASS_MIN must be between 12 and 120 GeV")
+
+# The stored jet collection is normally kept at 20 GeV for JES/JER threshold
+# migrations. Analyses that require a strict object selection can raise it.
+declareDefault("JET_MIN_PT", 20, globals())
 
 # Set to True to make candidates with the full combinatorial of loose leptons (for debug; much slower)
 declareDefault("KEEPLOOSECOMB", False, globals())
@@ -324,7 +340,7 @@ process.goodPrimaryVertices = cms.EDFilter("VertexSelector",
 ### ----------------------------------------------------------------------
 ### HTXS categorisation
 ### ----------------------------------------------------------------------
-if(IsMC):
+if RUN_HTXS:
    process.load("SimGeneral.HepPDTESSource.pythiapdt_cfi")
    process.mergedGenParticles = cms.EDProducer("MergedGenParticleProducer",
 															  inputPruned = cms.InputTag("prunedGenParticles"),
@@ -397,7 +413,7 @@ else:
 
 process.bareSoftMuons = cms.EDFilter("PATMuonRefSelector",
     src = cms.InputTag("calibratedMuons"),
-    cut = cms.string("pt>5 && abs(eta)<2.4 && (isGlobalMuon || (isTrackerMuon && numberOfMatchedStations>0))")
+    cut = cms.string("pt>5 && abs(eta)<2.4 && (isGlobalMuon || (isTrackerMuon && numberOfMatchedStations>0)) && muonBestTrackType != 2")
 #    Lowering pT cuts
 #    cut = cms.string("(isGlobalMuon || (isTrackerMuon && numberOfMatchedStations>0)) && pt>3 && p>3.5 && abs(eta)<2.4")
 )
@@ -695,7 +711,7 @@ TWOGOODLEPTONS = ("userFloat('d0.isGood') && userFloat('d1.isGood')") # Z made o
 
 ZLEPTONSEL     = TWOGOODLEPTONS # Note: this is without ISO
 
-Z1PRESEL    = (ZLEPTONSEL + " && mass > 40 && mass < 120") # Note: this is without ISO
+Z1PRESEL    = (ZLEPTONSEL + " && mass > " + str(Z1_MASS_MIN) + " && mass < 120")
 
 BESTZ_AMONG = ( Z1PRESEL + "&& userFloat('d0.passCombRelIsoPFFSRCorr') && userFloat('d1.passCombRelIsoPFFSRCorr')" )
 
@@ -712,13 +728,16 @@ process.bareZCand = cms.EDProducer("PATCandViewShallowCloneCombiner",
     checkCharge = cms.bool(True)
 )
 
+Z_DAUGHTER_DR = "deltaR(daughter(0).eta, daughter(0).phi, daughter(1).eta, daughter(1).phi)>0.02"
+Z_DAUGHTER_SF = "abs(daughter(0).pdgId())==abs(daughter(1).pdgId())"
+
 if KEEPLOOSECOMB:
-    process.bareZCand.cut = cms.string('mass > 0 && abs(daughter(0).pdgId())==abs(daughter(1).pdgId())') # Propagate also combinations of loose leptons (for debugging)
+    process.bareZCand.cut = cms.string("mass > 0 && " + Z_DAUGHTER_DR + " && " + Z_DAUGHTER_SF) # Propagate also combinations of loose leptons (for debugging)
 else:
     if FSRMODE == "RunII" : # Just keep combinations of tight leptons (passing ID, SIP and ISO)
-        process.bareZCand.cut = cms.string("mass > 0 && abs(daughter(0).pdgId())==abs(daughter(1).pdgId()) && daughter(0).masterClone.userFloat('isGood') && daughter(1).masterClone.userFloat('isGood') && daughter(0).masterClone.userFloat('passCombRelIsoPFFSRCorr') &&  daughter(1).masterClone.userFloat('passCombRelIsoPFFSRCorr')")
+        process.bareZCand.cut = cms.string("mass > 0 && " + Z_DAUGHTER_DR + " && " + Z_DAUGHTER_SF + " && daughter(0).masterClone.userFloat('isGood') && daughter(1).masterClone.userFloat('isGood') && daughter(0).masterClone.userFloat('passCombRelIsoPFFSRCorr') &&  daughter(1).masterClone.userFloat('passCombRelIsoPFFSRCorr')")
     else : # Just keep combinations of tight leptons (passing ID and SIP; iso cannot be required at this point if FSRMode is "skip")
-        process.bareZCand.cut = cms.string("mass > 0 && abs(daughter(0).pdgId())==abs(daughter(1).pdgId()) && daughter(0).masterClone.userFloat('isGood') && daughter(1).masterClone.userFloat('isGood')")
+        process.bareZCand.cut = cms.string("mass > 0 && " + Z_DAUGHTER_DR + " && " + Z_DAUGHTER_SF + " && daughter(0).masterClone.userFloat('isGood') && daughter(1).masterClone.userFloat('isGood')")
 
 process.ZCand = cms.EDProducer("ZCandidateFiller",
     src = cms.InputTag("bareZCand"),
@@ -788,13 +807,14 @@ FOURGOODLEPTONS    =  ("userFloat('d0.GoodLeptons') && userFloat('d1.GoodLeptons
                        ) #ZZ made of 4 tight leptons passing SIP and ISO
 
 
-Z1MASS            = "daughter('Z1').mass>40 && daughter('Z1').mass<120"
-Z2MASS            = "daughter('Z2').mass>4  && daughter('Z2').mass<120" # (was > 4 in Synch) to deal with m12 cut at gen level
+Z1MASS            = "daughter('Z1').mass>" + str(Z1_MASS_MIN) + " && daughter('Z1').mass<120"
+Z2MASS            = "daughter('Z2').mass>12 && daughter('Z2').mass<120"
 #MLL3On4_12        = "userFloat('mZa')>12" # mll>12 on 3/4 pairs;
 #MLLALLCOMB        = "userFloat('mLL6')>4" # mll>4 on 6/6 AF/AS pairs;
 MLLALLCOMB        = "userFloat('mLL4')>4" # mll>4 on 4/4 AF/OS pairs;
 SMARTMALLCOMB     = "userFloat('passSmartMLL')" # Require swapped-lepton Z2' to be >12 IF Z1' is SF/OS and closer to 91.1876 than mZ1
 PT20_10           = ("userFloat('pt1')>20 && userFloat('pt2')>10") #20/10 on any of the 4 leptons
+M4LANALYSIS       = "mass>" + str(M4L_ANALYSIS_MIN)
 M4l100            = "mass>100"
 
 
@@ -815,7 +835,7 @@ if SELSETUP=="Legacy": # Default Configuration (Legacy paper): cut on selected b
                            Z2MASS          + "&&" +
                            MLLALLCOMB      + "&&" +
                            PT20_10         + "&&" +
-                           "mass>70"        + "&&" +
+                           M4LANALYSIS     + "&&" +
                            "daughter('Z2').mass>12")
 
 
@@ -826,7 +846,7 @@ elif SELSETUP=="allCutsAtOnce": # Select best candidate among those passing all 
                       Z2MASS          + "&&" +
                       MLLALLCOMB      + "&&" +
                       PT20_10         + "&&" +
-                      "mass>70"       + "&&" +
+                      M4LANALYSIS     + "&&" +
                       "daughter('Z2').mass>12"
                       )
 
@@ -841,7 +861,7 @@ elif SELSETUP=="allCutsAtOnceButMZ2": # Select best candidate among those passin
                       Z2MASS          + "&&" +
                       MLLALLCOMB      + "&&" +
                       PT20_10         + "&&" +
-                      "mass>70"
+                      M4LANALYSIS
                       )
 
     SR           = (BESTCAND_AMONG + "&&" +
@@ -856,7 +876,7 @@ elif SELSETUP=="allCutsAtOncePlusMZb": # Apply also cut on mZb, -> expected to r
                       Z2MASS          + "&&" +
                       MLLALLCOMB      + "&&" +
                       PT20_10         + "&&" +
-                      "mass>70"       + "&&" +
+                      M4LANALYSIS     + "&&" +
                       "userFloat('mZb')>12" + "&&" +
                       "daughter('Z2').mass>12"
                       )
@@ -870,7 +890,7 @@ elif SELSETUP=="allCutsAtOncePlusSmart": # Apply smarter mZb cut
                       Z2MASS          + "&&" +
                       MLLALLCOMB      + "&&" +
                       PT20_10         + "&&" +
-                      "mass>70"       + "&&" +
+                      M4LANALYSIS     + "&&" +
                       SMARTMALLCOMB + "&&" +
                       "daughter('Z2').mass>12"
                       )
@@ -1217,8 +1237,7 @@ process.dressedJets = cms.EDProducer("JetFiller",
     src = cms.InputTag("slimmedJets"),
     sampleType = cms.int32(SAMPLE_TYPE),
     setup = cms.int32(LEPTON_SETUP),
-    ## Moving pt>20 to pt>30 as we use these jets
-    cut = cms.string("pt>20 && abs(eta)<4.7 && userFloat('JetID') && (userFloat('PUjetID') || userFloat('pt_JEC_noJER')>50)"),
+    cut = cms.string("pt>" + str(JET_MIN_PT) + " && abs(eta)<4.7 && userFloat('JetID') && (userFloat('PUjetID') || userFloat('pt_JEC_noJER')>50)"),
     isMC = cms.bool(IsMC),
     bTaggerName = cms.string(theBTagger),
     bTaggerThreshold = cms.double(theBTaggerThr),
@@ -1607,8 +1626,9 @@ if (RECORRECTMET and SAMPLE_TYPE == 2016):
     from PhysicsTools.PatUtils.tools.runMETCorrectionsAndUncertainties import runMetCorAndUncFromMiniAOD
     runMetCorAndUncFromMiniAOD(process,
                                isData=(not IsMC),
+                               postfix="ZZMET",
     )
-    metTag = cms.InputTag("slimmedMETs","","ZZ")
+    metTag = cms.InputTag("slimmedMETsZZMET","","ZZ")
 
     # NB: removed to use properly update jet collection to include DeepCSV in 2016 ntuples
     ### somehow MET recorrection gets this lost again...
@@ -1642,8 +1662,9 @@ if (RECORRECTMET and SAMPLE_TYPE == 2017):
     from PhysicsTools.PatUtils.tools.runMETCorrectionsAndUncertainties import runMetCorAndUncFromMiniAOD
     runMetCorAndUncFromMiniAOD(process,
                                isData=(not IsMC),
+                               postfix="ZZMET",
                                )
-    metTag = cms.InputTag("slimmedMETs","","ZZ")
+    metTag = cms.InputTag("slimmedMETsZZMET","","ZZ")
 
     ### somehow MET recorrection gets this lost again...
     process.patJetsReapplyJEC.userData.userFloats.src += ['pileupJetIdUpdated:fullDiscriminant']
@@ -1654,8 +1675,9 @@ if (RECORRECTMET and SAMPLE_TYPE == 2018):
     from PhysicsTools.PatUtils.tools.runMETCorrectionsAndUncertainties import runMetCorAndUncFromMiniAOD
     runMetCorAndUncFromMiniAOD(process,
                                isData=(not IsMC),
+                               postfix="ZZMET",
                                )
-    metTag = cms.InputTag("slimmedMETs","","ZZ")
+    metTag = cms.InputTag("slimmedMETsZZMET","","ZZ")
 
     ### somehow MET recorrection gets this lost again...
     process.patJetsReapplyJEC.userData.userFloats.src += ['pileupJetIdUpdated:fullDiscriminant']
@@ -1682,30 +1704,8 @@ else:
     process.Jets = cms.Path( process.QGTagger + process.dressedJets )
 
 
-if (RECORRECTMET and SAMPLE_TYPE == 2016):
-    if IsMC:
-        process.MET = cms.Path(process.fullPatMetSequence)
-    else:
-        process.MET = cms.Path(process.fullPatMetSequence)
-
-#[FIXME] Does not work in CMSSW_10_3_1 currently
-#if (RECORRECTMET and SAMPLE_TYPE == 2017):
-#    if IsMC:
-#        process.MET = cms.Path(process.fullPatMetSequenceModifiedMET)
-#    else:
-#        process.MET = cms.Path(process.fullPatMetSequenceModifiedMET)
-
-if (RECORRECTMET and SAMPLE_TYPE == 2017):
-    if IsMC:
-        process.MET = cms.Path(process.fullPatMetSequence)
-    else:
-        process.MET = cms.Path(process.fullPatMetSequence)
-
-if (RECORRECTMET and SAMPLE_TYPE == 2018):
-    if IsMC:
-        process.MET = cms.Path(process.fullPatMetSequence)
-    else:
-        process.MET = cms.Path(process.fullPatMetSequence)
+if RECORRECTMET and SAMPLE_TYPE in (2016, 2017, 2018):
+    process.MET = cms.Path(process.slimmedMETsZZMET, process.patAlgosToolsTask)
 
 
 
@@ -1715,7 +1715,7 @@ if (RECORRECTMET and SAMPLE_TYPE == 2018):
 ### Create filter for events with one candidate in the SR
 process.ZZCandSR = cms.EDFilter("PATCompositeCandidateRefSelector",
     src = cms.InputTag("ZZCand"),
-    cut = cms.string(SR) # That is, all candidates with m4l>70
+    cut = cms.string(SR)
  )
 
 process.ZZCandFilter = cms.EDFilter("CandViewCountFilter",

@@ -72,6 +72,26 @@ void HZZ4lNtupleFactory::DumpBranches(TString filename) const
   return;
 }
 
+void HZZ4lNtupleFactory::Book(TString name, Double_t &value, bool putinfailedtree){
+  defaultsDouble[&value] = value;
+  _outTree->Branch(name, &value, name + "/D");
+  if (putinfailedtree && _failedTree) _failedTree->Branch(name, &value, name + "/D");
+}
+void HZZ4lNtupleFactory::Book(TString name, std::vector<double> &value, bool putinfailedtree){
+  defaultsVectorDouble[&value] = value;
+  _outTree->Branch(name, &value);
+  if (putinfailedtree && _failedTree) _failedTree->Branch(name, &value);
+}
+void HZZ4lNtupleFactory::Book(TString name, std::vector<std::string> &value, bool putinfailedtree){
+  defaultsVectorString[&value] = value;
+  _outTree->Branch(name, &value);
+  if (putinfailedtree && _failedTree) _failedTree->Branch(name, &value);
+}
+void HZZ4lNtupleFactory::Book(TString name, std::string &value, bool putinfailedtree){
+  defaultsString[&value] = value;
+  _outTree->Branch(name, &value);
+  if (putinfailedtree && _failedTree) _failedTree->Branch(name, &value);
+}
 void HZZ4lNtupleFactory::Book(TString name, Float_t &variable, bool putinfailedtree){
   TString leafname=name.Data();
   leafname.Append("/F");
@@ -208,6 +228,10 @@ std::vector<MELABranch*>* HZZ4lNtupleFactory::getLHEMELABranches(){ return &lhem
 
 void HZZ4lNtupleFactory::InitializeVariables()
 {
+ for (auto& item : defaultsDouble) *item.first = item.second;
+ for (auto& item : defaultsVectorDouble) item.first->clear();
+ for (auto& item : defaultsVectorString) item.first->clear();
+ for (auto& item : defaultsString) *item.first = item.second;
  for (auto it = defaultsFloat.begin(); it != defaultsFloat.end(); ++it ) *(it->first) = it->second;
  for (auto it = defaultsInt.begin(); it != defaultsInt.end(); ++it ) *(it->first) = it->second;
  for (auto it = defaultsBool.begin(); it != defaultsBool.end(); ++it ) *(it->first) = it->second;

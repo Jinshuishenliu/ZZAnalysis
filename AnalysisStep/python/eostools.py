@@ -87,12 +87,19 @@ def lfnToPFN( path, tfcProt = 'rfio'):
     return pfn
 
 def runDBS(dataset, instance = 'prod/global'):
-    cmd = '"file dataset='+dataset +' instance=%s"'%instance
+    cmd = 'file dataset='+dataset +' instance=%s'%instance
 
     command = ['/cvmfs/cms.cern.ch/common/dasgoclient' , '--limit=0', '--query', cmd]
-    runner = cmsFileManip()
-    run_command = ' '.join(command)
-    return runner.runCommand(run_command)
+    myCommand = subprocess.Popen(command,
+                                 stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE,
+                                 env=os.environ.copy())
+    (out, err) = myCommand.communicate()
+    if myCommand.returncode != 0:
+        print >> sys.stderr, "Command (%s) failed with return code: %d" % (' '.join(command), myCommand.returncode)
+        print >> sys.stderr, err
+    return out, err, myCommand.returncode
 
 
 def listFiles(sample, path, rec = False, full_info = False):
@@ -103,7 +110,7 @@ def listFiles(sample, path, rec = False, full_info = False):
     # -- list from a local file --
     if path=="list" :
         with open(sample) as f:
-            result = f.readlines()
+            result = [line.strip() for line in f if line.strip()]
         return result
 
     # -- listing from dbs --

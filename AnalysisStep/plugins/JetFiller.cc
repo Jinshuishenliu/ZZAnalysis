@@ -22,6 +22,7 @@
 #include "TRandom3.h"
 #include <vector>
 #include <string>
+#include <memory>
 
 using namespace edm;
 using namespace std;
@@ -67,7 +68,7 @@ class JetFiller : public edm::EDProducer {
 
   std::string jecUncFile_;
   std::vector<string> uncSources {};
-  std::vector<JetCorrectionUncertainty*> splittedUncerts_;
+  std::vector<std::unique_ptr<JetCorrectionUncertainty>> splittedUncerts_;
 };
 
 
@@ -138,6 +139,12 @@ JetFiller::JetFiller(const edm::ParameterSet& iConfig) :
       uncSources.push_back("RelativeSample_2018");
     }
   else cout << "jecUncFile NOT FOUND!";
+  if (applyJEC_) {
+    for (const auto& source : uncSources) {
+      const JetCorrectorParameters parameters(jecUncFile_, source);
+      splittedUncerts_.emplace_back(std::make_unique<JetCorrectionUncertainty>(parameters));
+    }
+  }
 }
 
 
@@ -175,15 +182,6 @@ JetFiller::produce(edm::Event& iEvent, const edm::EventSetup& iSetup)
   // Run 2 reduced set of uncertainties from here: https://twiki.cern.ch/twiki/bin/viewauth/CMS/JECUncertaintySources#Run_2_reduced_set_of_uncertainty
   // List of uncertainties: ['Absolute', 'Absolute_201*', 'BBEC1', 'BBEC1_201*', 'EC2', 'EC2_201*', 'FlavorQCD', 'HF', 'HF_201*', 'RelativeBal', 'RelativeSample_201*'] + 'Total'
   // if(applyJEC_ && isMC_)
-  if(applyJEC_)
-    {
-      for (unsigned s_unc = 0; s_unc < uncSources.size(); s_unc++)
-	{
-	  JetCorrectorParameters corrParams = JetCorrectorParameters(jecUncFile_, uncSources[s_unc]);
-	  splittedUncerts_.push_back(new JetCorrectionUncertainty(corrParams));
-	}
-    }
-
   //--- Output collection
   auto result = std::make_unique<pat::JetCollection>();
   int jet_number = 0;

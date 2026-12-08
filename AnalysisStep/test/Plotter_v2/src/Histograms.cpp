@@ -35,14 +35,14 @@ Histograms::Histograms( string blinding )
    _s_final_state.push_back("2mu2e");
    _s_final_state.push_back("4l");
 
-   _s_category.push_back("UnTagged");
-   _s_category.push_back("VBF1jTagged");
-   _s_category.push_back("VBF2jTagged");
-   _s_category.push_back("VHLeptTagged");
-   _s_category.push_back("VHHadrTagged");
-   _s_category.push_back("ttHLeptTagged");
-   _s_category.push_back("ttHHadrTagged");
-   _s_category.push_back("VHMETTagged");
+   _s_category.push_back("Untagged");
+   _s_category.push_back("UnusedVBF1jTagged");
+   _s_category.push_back("VBFTagged");
+   _s_category.push_back("UnusedVHLeptTagged");
+   _s_category.push_back("VHTagged");
+   _s_category.push_back("UnusedttHLeptTagged");
+   _s_category.push_back("UnusedttHHadrTagged");
+   _s_category.push_back("UnusedVHMETTagged");
    _s_category.push_back("Inclusive");
 
    _s_STXS_category.push_back("ggH-0j/pT[0,10]");
@@ -113,13 +113,13 @@ Histograms::Histograms( string blinding )
     _s_STXS_bins_histoName.push_back("tH");
 
    _s_category_label.push_back("Untagged category");
-   _s_category_label.push_back("VBF-1jet tagged category");
-   _s_category_label.push_back("VBF-2jet tagged category");
-   _s_category_label.push_back("VH-leptonic tagged category");
-   _s_category_label.push_back("VH-hadronic tagged category");
-   _s_category_label.push_back("t#bar{t}H-leptonic tagged category");
-   _s_category_label.push_back("t#bar{t}H-hadronic tagged category");
-   _s_category_label.push_back("VH-MET tagged category");
+   _s_category_label.push_back("Unused VBF-1jet category");
+   _s_category_label.push_back("VBF-tagged category");
+   _s_category_label.push_back("Unused VH-leptonic category");
+   _s_category_label.push_back("VH-tagged category");
+   _s_category_label.push_back("Unused t#bar{t}H-leptonic category");
+   _s_category_label.push_back("Unused t#bar{t}H-hadronic category");
+   _s_category_label.push_back("Unused VH-MET category");
    _s_category_label.push_back("Inclusive category");
 
 
@@ -771,14 +771,14 @@ Histograms::Histograms( double lumi)
    _s_final_state.push_back("2mu2e");
    _s_final_state.push_back("4l");
 
-   _s_category.push_back("UnTagged");
-   _s_category.push_back("VBF1jTagged");
-   _s_category.push_back("VBF2jTagged");
-   _s_category.push_back("VHLeptTagged");
-   _s_category.push_back("VHHadrTagged");
-   _s_category.push_back("ttHLeptTagged");
-   _s_category.push_back("ttHHadrTagged");
-   _s_category.push_back("VHMETTagged");
+   _s_category.push_back("Untagged");
+   _s_category.push_back("UnusedVBF1jTagged");
+   _s_category.push_back("VBFTagged");
+   _s_category.push_back("UnusedVHLeptTagged");
+   _s_category.push_back("VHTagged");
+   _s_category.push_back("UnusedttHLeptTagged");
+   _s_category.push_back("UnusedttHHadrTagged");
+   _s_category.push_back("UnusedVHMETTagged");
    _s_category.push_back("Inclusive");
 
    _s_production_mode.push_back("ggH");

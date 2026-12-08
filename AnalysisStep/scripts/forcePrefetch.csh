@@ -1,5 +1,14 @@
 #!/bin/tcsh
-# Tweak miniAOD Condor jobs to pre-fetch the input files.
+# Legacy helper to tweak miniAOD Condor jobs to pre-fetch the input files.
+#
+# Prefer creating new jobs with batch_Condor.py --robust or
+# batch_Condor.py --prefetch-inputs.  The generated batchScript.sh now
+# performs prefetch before entering the EL7 container, uses the grid proxy,
+# supports PNFS input caches with .complete markers, and cleans stale transfer
+# products before copying outputs.
+#
+# Keep this helper only for old already-generated job folders.
+#
 # The prefetch is done with xrdcp using root://cms-xrd-global.cern.ch/
 # as a redirector.
 # Other options, depending of the region where the files are located:
@@ -32,5 +41,4 @@ print(process.source.fileNames)
 EOF
 
 end
-
 

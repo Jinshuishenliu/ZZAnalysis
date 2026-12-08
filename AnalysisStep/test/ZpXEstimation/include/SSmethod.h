@@ -74,6 +74,7 @@ public:
    void Calculate_SSOS_Ratio( TString, TString, bool );
    void Set_pT_binning( int, float* );
    void SetLumi( float );
+   void SetFitRange( float, float );
    
 private:
    
@@ -125,6 +126,7 @@ private:
    float jetPgOverPq[99];
    
    float _pT_bins[99];
+   float _fit_min, _fit_max;
    
    float _N_SS_events[num_of_final_states][num_of_categories_stxs];
    float _N_OS_events[num_of_final_states][num_of_categories_stxs];

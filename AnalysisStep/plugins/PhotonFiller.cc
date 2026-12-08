@@ -115,7 +115,7 @@ PhotonFiller::produce(edm::Event& iEvent, const edm::EventSetup& iSetup)
       if (g->pdgId()!=22) continue;
 
       // Photon preselection
-      if (!(g->pt()>2. && fabs(g->eta())<2.5)) continue;
+      if (!(g->pt()>2. && fabs(g->eta())<2.4)) continue;
 
       //---------------------
       // // Supercluster veto
@@ -155,4 +155,3 @@ PhotonFiller::produce(edm::Event& iEvent, const edm::EventSetup& iSetup)
 
 #include <FWCore/Framework/interface/MakerMacros.h>
 DEFINE_FWK_MODULE(PhotonFiller);
-

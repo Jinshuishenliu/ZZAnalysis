@@ -18,3 +18,14 @@
 *.pyc
 __init__.py
 *.DS_Store
+
+__pycache__/
+*.root
+*.pdf
+*.log
+*.out
+*.err
+/migration/
+/AnalysisStep/test/prod/ongoing/
+/AnalysisStep/test/prod/backup/
+/AnalysisStep/test/prod/PROD_*/

@@ -40,6 +40,7 @@
 #include <ZZAnalysis/AnalysisStep/interface/Comparators.h>
 #include <ZZAnalysis/AnalysisStep/interface/utils.h>
 #include <ZZAnalysis/AnalysisStep/interface/LeptonIsoHelper.h>
+#include <algorithm>
 #include <ZZAnalysis/AnalysisStep/interface/JetCleaner.h>
 #include <MelaAnalytics/GenericMEComputer/interface/GMECHelperFunctions.h>
 #include <KinZfitter/KinZfitter/interface/KinZfitter.h>
@@ -102,6 +103,7 @@ private:
   reco::CompositeCandidate::role_collection rolesZ1Z2;
   reco::CompositeCandidate::role_collection rolesZ2Z1;
   bool isMC;
+  bool storeMELAJetCounts;
   bool doKinFit;
   // float muon_iso_cut, electron_iso_cut;
   TH2F* corrSigmaMu;
@@ -129,6 +131,7 @@ ZZCandidateFiller::ZZCandidateFiller(const edm::ParameterSet& iConfig) :
   embedDaughterFloats(iConfig.getUntrackedParameter<bool>("embedDaughterFloats", true)),
   ZRolesByMass(iConfig.getParameter<bool>("ZRolesByMass")),
   isMC(iConfig.getParameter<bool>("isMC")),
+  storeMELAJetCounts(iConfig.existsAs<bool>("storeMELAJetCounts") && iConfig.getParameter<bool>("storeMELAJetCounts")),
   doKinFit(iConfig.getParameter<bool>("doKinFit")),
   corrSigmaMu(0),
   corrSigmaEle(0),
@@ -783,6 +786,20 @@ void ZZCandidateFiller::produce(edm::Event& iEvent, const edm::EventSetup& iSetu
         const pat::Jet& jet2 = *(cleanedJetsPt30Jec.at(1));
         DiJetDEta = jet1.eta()-jet2.eta();
         DiJetMass = (jet1.p4()+jet2.p4()).M();
+      }
+
+      if (storeMELAJetCounts) {
+        const auto suffix = std::to_string(jecnum);
+        const auto tagged = [&](const char* flag) {
+          return std::count_if(cleanedJetsPt30Jec.begin(), cleanedJetsPt30Jec.end(),
+                               [flag](const pat::Jet* jet) { return jet->userFloat(flag) > 0.; });
+        };
+        myCand.addUserInt("HIG25003MELAJetCount" + suffix, cleanedJetsPt30Jec.size());
+        myCand.addUserInt("HIG25003MELABTagCount" + suffix, tagged("isBtaggedWithSF"));
+        if (jecnum == 0) {
+          myCand.addUserInt("HIG25003MELABTagCountUp", tagged("isBtaggedWithSF_Up"));
+          myCand.addUserInt("HIG25003MELABTagCountDn", tagged("isBtaggedWithSF_Dn"));
+        }
       }
 
       vector<const pat::Jet*> cleanedJetsPt30;

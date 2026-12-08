@@ -1,0 +1,125 @@
+diff --git a/MELA/data/retrieve.csh b/MELA/data/retrieve.csh
+index da2d592..809ecdd 100755
+--- a/MELA/data/retrieve.csh
++++ b/MELA/data/retrieve.csh
+@@ -6,6 +6,7 @@ cd `dirname $0`/$1
+ set LIB="lib$2.so"
+ if (! -e "$LIB") then
+   set filedir=`cat download.url`
++  set filedir=`echo $filedir | sed 's|^http://spin.pha.jhu.edu/|https://spin.pha.jhu.edu/|'`
+   set MCFMfilename="$filedir$LIB"
+   wget --no-check-certificate -q "$MCFMfilename"
+ endif
+@@ -13,6 +14,7 @@ endif
+ set MADLIB="libMG_SMEFTsim_v$3.so"
+ if (! -e "$MADLIB") then
+   set filedir=`cat download.url`
++  set filedir=`echo $filedir | sed 's|^http://spin.pha.jhu.edu/|https://spin.pha.jhu.edu/|'`
+   set Madgraphfilename="$filedir$MADLIB"
+   wget --no-check-certificate -q "$Madgraphfilename"
+ endif
+diff --git a/MELA/downloadNNPDF.sh b/MELA/downloadNNPDF.sh
+index aedf9e7..bd675b8 100755
+--- a/MELA/downloadNNPDF.sh
++++ b/MELA/downloadNNPDF.sh
+@@ -8,9 +8,12 @@ cd $(dirname $0)
+ if [ -f ./data/Pdfdata/NNPDF30_lo_as_0130.LHgrid ]; then
+     exit 0
+ else
+-    wget http://spin.pha.jhu.edu/Generator/NNPDF30_lo_as_0130.LHgrid.tgz
++    # Use HTTPS to avoid failures from the legacy HTTP endpoint.
++    wget --tries=3 --timeout=30 -O ./NNPDF30_lo_as_0130.LHgrid.tgz \
++      https://spin.pha.jhu.edu/Generator/NNPDF30_lo_as_0130.LHgrid.tgz
+     tar -zxvf ./NNPDF30_lo_as_0130.LHgrid.tgz
+     rm ./NNPDF30_lo_as_0130.LHgrid.tgz
++    mkdir -p ./data/Pdfdata
+     mv ./NNPDF30_lo_as_0130.LHgrid ./data/Pdfdata/NNPDF30_lo_as_0130.LHgrid
+ fi
+ )
+diff --git a/MELA/interface/MelaIO.h b/MELA/interface/MelaIO.h
+index 13a7e3f..d7f14f8 100644
+--- a/MELA/interface/MelaIO.h
++++ b/MELA/interface/MelaIO.h
+@@ -13,6 +13,7 @@ protected:
+   double weightedMEsq[nmsq][nmsq];
+   double sumME;
+   double MEConst;
++  double preciseProbability;
+ 
+   double Qren;
+   double Qfac;
+@@ -30,6 +31,7 @@ public:
+ 
+   void reset(){
+     sumME=0;
++    preciseProbability=0;
+     MEConst=1;
+     for (int ix=0; ix<nmsq; ix++){
+       for (int pp=0; pp<2; pp++) partonWeight[pp][ix]=0;
+@@ -105,6 +107,8 @@ public:
+   virtual ~MelaIO(){};
+ 
+   double getSumME()const{ return sumME; }
++  double getPreciseProbability()const{ return preciseProbability; }
++  void setPreciseProbability(double value){ preciseProbability=value; }
+   void setMEConst(const double& val){ MEConst=val; }
+   void setMEConst(const float& val){ MEConst=(double)val; }
+   double getMEConst()const{ return MEConst; }
+diff --git a/MELA/setup.sh b/MELA/setup.sh
+index 1006ba4..4784a16 100755
+--- a/MELA/setup.sh
++++ b/MELA/setup.sh
+@@ -94,11 +94,14 @@ printenv () {
+   fi
+ 
+   ldlibappend="${mela_lib_path}"
++  if [[ -n "${CMSSW_BASE:-}" ]] && [[ -n "${SCRAM_ARCH:-}" ]] && [[ -f "${CMSSW_BASE}/lib/${SCRAM_ARCH}/libJHUGenMELAMELA.so" ]]; then
++    ldlibappend="${CMSSW_BASE}/lib/${SCRAM_ARCH}:${mela_lib_path}"
++  fi
+   end=""
+   if [[ ! -z "${LD_LIBRARY_PATH+x}" ]]; then
+     end=":${LD_LIBRARY_PATH}"
+   fi
+-  if [[ "${end}" != *"$ldlibappend"* ]]; then
++  if [[ "${LD_LIBRARY_PATH:-}" != "${ldlibappend}"* ]]; then
+     echo "export LD_LIBRARY_PATH=${ldlibappend}${end}"
+   fi
+ 
+diff --git a/MELA/src/TCouplings.cc b/MELA/src/TCouplings.cc
+index c7614b6..c988a3b 100644
+--- a/MELA/src/TCouplings.cc
++++ b/MELA/src/TCouplings.cc
+@@ -111,6 +111,12 @@ void SpinZeroCouplings::copy(SpinZeroCouplings const& other){
+       HwwLambda_qsq[ic][ik] = (other.HwwLambda_qsq)[ic][ik];
+     }
+   }
++  for (int ik=0; ik<SIZE_SMEFT; ik++){
++    SMEFTSimcoupl[ik] = (other.SMEFTSimcoupl)[ik];
++  }
++  for (int ik=0; ik<SIZE_HHH; ik++){
++    HHHcoupl[ik] = (other.HHHcoupl)[ik];
++  }
+ }
+ SpinZeroCouplings* SpinZeroCouplings::getRef(){ return this; }
+ 
+diff --git a/MELA/src/TEvtProb.cc b/MELA/src/TEvtProb.cc
+index 1678ed8..2b3bcec 100644
+--- a/MELA/src/TEvtProb.cc
++++ b/MELA/src/TEvtProb.cc
+@@ -739,6 +739,7 @@ double TEvtProb::XsecCalc_XVV(){
+   }
+   ResetRenFacScaleMode();
+   if (verbosity>=TVar::DEBUG) MELAout << "End XsecCalc_XVV" << endl;
++  RcdME.setPreciseProbability(dXsec);
+   return dXsec;
+ }
+ 
+@@ -755,7 +756,7 @@ double TEvtProb::XsecCalc_VVXVV(){
+   bool calculateME=false;
+   if (useMCFM){
+     if (verbosity>=TVar::DEBUG) MELAout << "TEvtProb::XsecCalc_VVXVV: Try MCFM" << endl;
+-    needBSMHiggs = true;
++    needBSMHiggs = (CheckSelfDCouplings_HVV() || CheckSelfDCouplings_AZff() || CheckSelfDCouplings_HHH() || CheckSelfDCouplings_LAMBDAFF());
+     needATQGC = CheckSelfDCouplings_aTQGC();
+     if (needBSMHiggs || needATQGC) SetLeptonInterf(TVar::InterfOn); // All anomalous coupling computations have to use lepton interference
+ 

@@ -5,9 +5,9 @@
 # cmsrel CMSSW_10_6_30
 # cd CMSSW_10_6_30/src
 # cmsenv
-# wget -O ${TMPDIR}/checkout_10X.csh https://raw.githubusercontent.com/CJLST/ZZAnalysis/Run2UL_22/checkout.csh
-# chmod u+x ${TMPDIR}/checkout.csh
-# ${TMPDIR}/checkout.csh
+# wget -O ${TMPDIR}/checkout_10X.csh https://raw.githubusercontent.com/Jinshuishenliu/ZZAnalysis/Run2UL_22/checkout_10X.csh
+# chmod u+x ${TMPDIR}/checkout_10X.csh
+# ${TMPDIR}/checkout_10X.csh
 
 ############## For CMSSW_10_6_30
 git cms-init
@@ -28,7 +28,7 @@ git cms-addpkg EgammaAnalysis/ElectronTools
 
 #### Please do not add any custom (non-CMSSW) package before this line ####
 #ZZAnalysis
-git clone https://github.com/CJLST/ZZAnalysis.git ZZAnalysis
+git clone https://github.com/Jinshuishenliu/ZZAnalysis.git ZZAnalysis
 (cd ZZAnalysis; git checkout Run2UL_22)
 
 # Muon MVA
@@ -46,38 +46,10 @@ git clone https://github.com/usarica/CommonLHETools.git
 (cd CommonLHETools; git checkout -b from-v141 v1.4.1)
 
 #MELA
-git clone https://github.com/JHUGen/JHUGenMELA.git JHUGenMELA
-(cd JHUGenMELA; git checkout -b from-v235 v2.3.5)
-
-(                                                                 \
-  cd ${CMSSW_BASE}/src/JHUGenMELA/MELA/COLLIER/                  ;\
-  set pkgname="collier-1.2.0"                                    ;\
-  set pkgdir="COLLIER-1.2"                                       ;\
-  set tarname=$pkgname".tar.gz"                                  ;\
-  set tarweb="https://www.hepforge.org/archive/collier/"$tarname ;\
-  set libname="libcollier.so"                                    ;\
-  set tmpdir="colliertmp"                                        ;\
-  wget $tarweb                                                   ;\
-  mkdir $tmpdir                                                  ;\
-  tar -xvzf $tarname -C $tmpdir                                  ;\
-  rm $tarname                                                    ;\
-  mv $tmpdir"/"$pkgdir"/src/"* ./                                ;\
-  rm -rf $tmpdir                                                 ;\
-  make                                                           ;\
-  mv $libname "../data/"$SCRAM_ARCH"/"$libname                   ;\
-)
-(                                                                 \
-  cd ${CMSSW_BASE}/src/JHUGenMELA/MELA/fortran/                  ;\
-  make all                                                       ;\
-  mv libjhugenmela.so ../data/${SCRAM_ARCH}/                     ;\
-)
-(                                                                 \
-  cd ${CMSSW_BASE}/src/JHUGenMELA/MELA/                          ;\
-  ./downloadNNPDF.sh                                             ;\
-)
-
-#download MCFM lib (cannot be done in BuildFile.xml any longer)
-$CMSSW_BASE/src/JHUGenMELA/MELA/data/retrieve.csh $SCRAM_ARCH mcfm_707
+git clone https://github.com/tsculac/JHUGenMELA.git JHUGenMELA
+(cd JHUGenMELA; git checkout -b from-tsculac-c6 2b6865f)
+python ZZAnalysis/AnalysisStep/scripts/apply_hig25003_dependencies.py --cmssw-src "$CMSSW_BASE/src"
+(cd ${CMSSW_BASE}/src/JHUGenMELA/MELA; ./setup.sh nopython)
 
 #kinematic refitting
 git clone https://github.com/mhl0116/KinZfitter-1.git KinZfitter

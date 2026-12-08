@@ -1,0 +1,277 @@
+diff --git a/GenericMEComputer/interface/MELABranch.h b/GenericMEComputer/interface/MELABranch.h
+index e5b2ac7..c495754 100644
+--- a/GenericMEComputer/interface/MELABranch.h
++++ b/GenericMEComputer/interface/MELABranch.h
+@@ -19,6 +19,8 @@ namespace BranchHelpers{
+ 
+     MELAComputation* computer;
+     MELAHypothesis::METype valtype;
++    bool usePreciseME;
++    double preciseValue;
+ 
+     MELABranch(
+       TTree* theTree_, TString bname_, Float_t defVal_,
+@@ -35,6 +37,7 @@ namespace BranchHelpers{
+ 
+     // This function should be run after MELAComputation classes are all "update"d.
+     void setVal();
++    void reset();
+ 
+     virtual void Print();
+ 
+diff --git a/GenericMEComputer/interface/MELAComputation.h b/GenericMEComputer/interface/MELAComputation.h
+index fa22795..25141a0 100644
+--- a/GenericMEComputer/interface/MELAComputation.h
++++ b/GenericMEComputer/interface/MELAComputation.h
+@@ -31,6 +31,7 @@ protected:
+   Float_t pAux;
+   Float_t cMEAvg;
+   Float_t maximizationCachedVal;
++  double preciseME;
+ 
+   std::vector<MELAHypothesis*> addedP;
+   std::vector<MELAHypothesis*> subtractedP;
+@@ -46,6 +47,7 @@ protected:
+   void addContingency(std::vector<MELAHypothesis*>& allHypos, std::vector<std::string>& source, std::vector<MELAHypothesis*>& dest, unsigned int setHypoFlag=0); // setHypoFlag==0: None, 1: setMaximizationClientStatus(true)
+   Bool_t testMaximizationCache(); // Used in update()
+   Float_t extractVal(MELAHypothesis::METype valtype); // Computation after all contingencies are added
++  double extractPreciseME() const;
+ 
+   void resetMaximizationCache();
+ 
+@@ -59,6 +61,7 @@ public:
+   void update();
+   void forceUpdate();
+   Float_t getVal(MELAHypothesis::METype valtype) const; // Extract pME, pAux or cMEAvg
++  double getPreciseME() const{ return preciseME; }
+   MELAHypothesis* getHypothesis(){ return targetP; } // Return the hypothesis, most likely to group in a vector
+   std::string getName() const{ if (opt!=0) return opt->getName(); else return ""; }
+   std::string getAlias() const{ if (opt!=0) return opt->getAlias(); else return ""; }
+diff --git a/GenericMEComputer/interface/MELAHypothesis.h b/GenericMEComputer/interface/MELAHypothesis.h
+index 42368c0..ca69903 100644
+--- a/GenericMEComputer/interface/MELAHypothesis.h
++++ b/GenericMEComputer/interface/MELAHypothesis.h
+@@ -31,6 +31,8 @@ protected:
+   float pME;
+   float pAux;
+   float cMEAvg;
++  double preciseME;
++  bool hasPreciseME;
+ 
+ public:
+ 
+@@ -41,6 +43,7 @@ public:
+   };
+ 
+   Float_t getVal(METype valtype) const;
++  double getPreciseVal(METype valtype) const;
+   MELAOptionParser* getOption(){ return opt; }
+   MELAOptionParser* const& getOption() const{ return opt; }
+ 
+diff --git a/GenericMEComputer/src/MELABranch.cc b/GenericMEComputer/src/MELABranch.cc
+index db22a78..641ab71 100644
+--- a/GenericMEComputer/src/MELABranch.cc
++++ b/GenericMEComputer/src/MELABranch.cc
+@@ -9,9 +9,12 @@ MELABranch::MELABranch(
+   TTree* theTree_, TString bname_, Float_t defVal_,
+   MELAComputation* computer_
+   ) :
+-  ExtendedBranch(theTree_, bname_, defVal_, false),
+-  computer(computer_)
++  ExtendedBranch(bname_.BeginsWith("p_Gen_GG_AN_") ? nullptr : theTree_, bname_, defVal_, false),
++  computer(computer_),
++  usePreciseME(bname_.BeginsWith("p_Gen_GG_AN_")),
++  preciseValue(defVal_)
+ {
++  if (usePreciseME && theTree_) theTree_->Branch(bname, &preciseValue, bname + "/D");
+   // Decide what ME to compute by the branch name because AddPAux alone does not decide what the branch does.
+   // It just duplicates the branch with the same computer.
+   if (bname.Contains("pAux")) valtype = MELAHypothesis::UsePAux;
+@@ -20,9 +23,15 @@ MELABranch::MELABranch(
+ }
+ 
+ void MELABranch::setVal(){
++  if (usePreciseME && computer) preciseValue = computer->getPreciseME();
+   if (computer) ExtendedBranch::setValue(computer->getVal(valtype));
+ }
+ 
++void MELABranch::reset(){
++  ExtendedBranch::reset();
++  preciseValue = getDefVal();
++}
++
+ void MELABranch::Print(){
+   ExtendedBranch::Print();
+   cout << "\tMELABranch extras:" << endl;
+diff --git a/GenericMEComputer/src/MELAComputation.cc b/GenericMEComputer/src/MELAComputation.cc
+index c9fbb1a..3331ecd 100644
+--- a/GenericMEComputer/src/MELAComputation.cc
++++ b/GenericMEComputer/src/MELAComputation.cc
+@@ -1,5 +1,7 @@
+ #include <utility>
+ #include <algorithm>
++#include <cmath>
++#include <stdexcept>
+ #include "MELAComputation.h"
+ 
+ using namespace std;
+@@ -63,6 +65,7 @@ Bool_t MELAComputation::testMaximizationCache(){
+ void MELAComputation::update(){
+   if (contUpdate && testMaximizationCache()){
+     pME = extractVal(MELAHypothesis::UseME);
++    preciseME = getName().find("GG_AN_") == 0 ? extractPreciseME() : pME;
+     pAux = extractVal(MELAHypothesis::UsePAux);
+     cMEAvg = extractVal(MELAHypothesis::UsePConstant);
+     contUpdate = false;
+@@ -71,11 +74,28 @@ void MELAComputation::update(){
+ void MELAComputation::forceUpdate(){
+   if (testMaximizationCache()){
+     pME = extractVal(MELAHypothesis::UseME);
++    preciseME = getName().find("GG_AN_") == 0 ? extractPreciseME() : pME;
+     pAux = extractVal(MELAHypothesis::UsePAux);
+     cMEAvg = extractVal(MELAHypothesis::UsePConstant);
+   }
+ }
+ 
++double MELAComputation::extractPreciseME() const{
++  double result = targetP->getPreciseVal(MELAHypothesis::UseME);
++  for (auto const* hypothesis : addedP) if (hypothesis) result += hypothesis->getPreciseVal(MELAHypothesis::UseME);
++  for (auto const* hypothesis : subtractedP) if (hypothesis) result -= hypothesis->getPreciseVal(MELAHypothesis::UseME);
++  for (auto const* hypothesis : multipliedP) if (hypothesis) result *= hypothesis->getPreciseVal(MELAHypothesis::UseME);
++  for (auto const* hypothesis : dividedP) {
++    if (!hypothesis) continue;
++    const double denominator = hypothesis->getPreciseVal(MELAHypothesis::UseME);
++    if (!std::isfinite(denominator) || denominator == 0.)
++      throw std::runtime_error("GG_AN has a non-finite or zero native denominator");
++    result /= denominator;
++  }
++  if (!std::isfinite(result)) throw std::runtime_error("Non-finite GG_AN double probability");
++  return result;
++}
++
+ Float_t MELAComputation::extractVal(MELAHypothesis::METype valtype){
+   Float_t tmp = targetP->getVal(valtype);
+   for (MELAHypothesis const* hypo:addedP){ if (hypo) tmp += hypo->getVal(valtype); }
+@@ -116,6 +136,7 @@ void MELAComputation::reset(){
+   resetMaximizationCache();
+   targetP->reset();
+   pME = targetP->getVal(MELAHypothesis::UseME);
++  preciseME = pME;
+   pAux = targetP->getVal(MELAHypothesis::UsePAux);
+   cMEAvg = targetP->getVal(MELAHypothesis::UsePConstant);
+ }
+diff --git a/GenericMEComputer/src/MELAHypothesis.cc b/GenericMEComputer/src/MELAHypothesis.cc
+index 316af6e..e40da0c 100644
+--- a/GenericMEComputer/src/MELAHypothesis.cc
++++ b/GenericMEComputer/src/MELAHypothesis.cc
+@@ -1,4 +1,7 @@
+ #include <iostream>
++#include <cmath>
++#include <stdexcept>
++#include <sstream>
+ #include "MELAHypothesis.h"
+ 
+ 
+@@ -32,6 +35,8 @@ MELAHypothesis::MELAHypothesis(
+ void MELAHypothesis::reset(){
+   isUpdated=false;
+   pME = (opt ? opt->getDefaultME() : 0);
++  preciseME = pME;
++  hasPreciseME = false;
+   pAux=1.;
+   cMEAvg=1.;
+ }
+@@ -131,6 +136,7 @@ void MELAHypothesis::computeP(){
+       //****aTQGC****//
+       for (int ic=0; ic<(int) SIZE_ATQGC; ic++) mela->selfDaTQGCcoupl[ic][im] = opt->coupl_aTQGC.aTQGCcoupl[ic][im];
+     }
++    for (int ic=0; ic<(int) SIZE_HHH; ic++) mela->selfDHHHcoupl[ic] = opt->coupl_H.HHHcoupl[ic];
+     // That is a lot of them!
+ 
+     // Set the masses
+@@ -244,6 +250,18 @@ void MELAHypothesis::computeP(){
+       }
+     }
+ 
++    if (isGen && theME == TVar::MCFM && theProd == TVar::ZZGG &&
++        (opt->getName().find("GG_AN_") == 0 || opt->getName() == "SampleHypothesisMCFM")) {
++      preciseME = mela->getIORecord()->getPreciseProbability();
++      const double scale = std::max(std::abs(preciseME), std::abs(static_cast<double>(pME)));
++      if (!std::isfinite(preciseME) || std::abs(preciseME - pME) > 1e-5 * std::max(scale, 1e-300)) {
++        std::ostringstream message;
++        message << "GG_AN double IO record disagrees for " << opt->getName()
++                << ": cached=" << preciseME << ", native_float=" << pME;
++        throw std::runtime_error(message.str());
++      }
++      hasPreciseME = true;
++    }
+     isUpdated = true;
+   }
+ }
+@@ -306,6 +324,10 @@ void MELAHypothesis::computePropagator(){
+ }
+ 
+ 
++double MELAHypothesis::getPreciseVal(METype valtype) const{
++  return valtype == UseME && hasPreciseME ? preciseME : static_cast<double>(getVal(valtype));
++}
++
+ Float_t MELAHypothesis::getVal(METype valtype) const{
+   if (valtype==UseME) return pME;
+   else if (valtype==UsePAux) return pAux;
+@@ -313,4 +335,3 @@ Float_t MELAHypothesis::getVal(METype valtype) const{
+   else return -1;
+ }
+ 
+-
+diff --git a/GenericMEComputer/src/MELAOptionParser.cc b/GenericMEComputer/src/MELAOptionParser.cc
+index 2866666..c3c6ba6 100644
+--- a/GenericMEComputer/src/MELAOptionParser.cc
++++ b/GenericMEComputer/src/MELAOptionParser.cc
+@@ -223,6 +223,11 @@ void MELAOptionParser::extractCoupling(string opt){
+   Double_t valRe=0;
+   Double_t valIm=0;
+   splitOption(opt, wish, strVal, '=');
++  bool isHHHCoupling = (
++    wish=="c6"
++    || wish=="t1_c6" || wish=="t2_c6" || wish=="t3_c6" || wish=="t4_c6" || wish=="t5_c6" || wish=="t6_c6" || wish=="t7_c6"
++    || wish=="w1_c6" || wish=="w2_c6" || wish=="w3_c6" || wish=="w4_c6" || wish=="w5_c6"
++    );
+   // Lambda and cz/cw couplings have no imaginary components, so do not expect to parse them with ','.
+   if (
+     wish.find("Lambda")==string::npos
+@@ -242,6 +247,8 @@ void MELAOptionParser::extractCoupling(string opt){
+     wish.find("Ga_Wprime")==string::npos
+     &&
+     wish!="separateWWZZcouplings"
++    &&
++    !isHHHCoupling
+     ){
+     splitOption(strVal, strValRe, strValIm, ',');
+     valRe = atof(strValRe.c_str());
+@@ -491,6 +498,20 @@ void MELAOptionParser::extractCoupling(string opt){
+   else if (wish=="gh2w4_prime6"){ coupl_H.H2wwcoupl[gHIGGS_VV_4_PRIME6][0]=valRe; coupl_H.H2wwcoupl[gHIGGS_VV_4_PRIME6][1]=valIm; }
+   else if (wish=="gh2w4_prime7"){ coupl_H.H2wwcoupl[gHIGGS_VV_4_PRIME7][0]=valRe; coupl_H.H2wwcoupl[gHIGGS_VV_4_PRIME7][1]=valIm; }
+ 
++  else if (wish=="c6"){ coupl_H.HHHcoupl[gHIGGS_HH_c6]=valRe; }
++  else if (wish=="t1_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t1]=valRe; }
++  else if (wish=="t2_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t2]=valRe; }
++  else if (wish=="t3_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t3]=valRe; }
++  else if (wish=="t4_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t4]=valRe; }
++  else if (wish=="t5_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t5]=valRe; }
++  else if (wish=="t6_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t6]=valRe; }
++  else if (wish=="t7_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_t7]=valRe; }
++  else if (wish=="w1_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_w1]=valRe; }
++  else if (wish=="w2_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_w2]=valRe; }
++  else if (wish=="w3_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_w3]=valRe; }
++  else if (wish=="w4_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_w4]=valRe; }
++  else if (wish=="w5_c6"){ coupl_H.HHHcoupl[gHIGGS_HH_w5]=valRe; }
++
+   // Spin-1 couplings, only for the first resonance
+   else if (wish=="zprime_qq_left"){ coupl_Zp.Zqqcoupl[gZPRIME_QQ_LEFT][0]=valRe; coupl_Zp.Zqqcoupl[gZPRIME_QQ_LEFT][1]=valIm; }
+   else if (wish=="zprime_qq_right"){ coupl_Zp.Zqqcoupl[gZPRIME_QQ_RIGHT][0]=valRe; coupl_Zp.Zqqcoupl[gZPRIME_QQ_RIGHT][1]=valIm; }
+@@ -661,4 +682,3 @@ void MELAOptionParser::pickOriginalOptions(MELAOptionParser* original_opt){
+   for (unsigned int it=0; it<original_opt->maximizationDenominators.size(); it++){ if (!checkListVariable(maximizationDenominators, (original_opt->maximizationDenominators).at(it))) maximizationDenominators.push_back((original_opt->maximizationDenominators).at(it)); }
+ }
+ 
+-

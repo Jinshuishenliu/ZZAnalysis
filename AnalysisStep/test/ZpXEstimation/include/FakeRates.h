@@ -24,6 +24,7 @@ public:
    float GetFakeRate_Dn( float, float, int );
    
    private:
+   float getRate(float, float, int, int);
    
    TFile *input_file_FR;
    

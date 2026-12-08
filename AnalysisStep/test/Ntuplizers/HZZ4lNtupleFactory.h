@@ -36,6 +36,10 @@ class HZZ4lNtupleFactory{
   void DumpBranches(TString filename) const;
 
   void Book(TString branchName, Float_t &value, bool putinfailedtree=false);
+  void Book(TString branchName, Double_t &value, bool putinfailedtree=false);
+  void Book(TString branchName, std::vector<double> &value, bool putinfailedtree=false);
+  void Book(TString branchName, std::vector<std::string> &value, bool putinfailedtree=false);
+  void Book(TString branchName, std::string &value, bool putinfailedtree=false);
   void Book(TString branchName, Char_t &value, bool putinfailedtree=false);
   void Book(TString branchName, Int_t &value, bool putinfailedtree=false);
   void Book(TString branchName, Bool_t &value, bool putinfailedtree=false);
@@ -100,6 +104,10 @@ class HZZ4lNtupleFactory{
   */
 
   std::unordered_map<Float_t*, Float_t> defaultsFloat;
+  std::unordered_map<Double_t*, Double_t> defaultsDouble;
+  std::unordered_map<std::vector<double>*, std::vector<double>> defaultsVectorDouble;
+  std::unordered_map<std::vector<std::string>*, std::vector<std::string>> defaultsVectorString;
+  std::unordered_map<std::string*, std::string> defaultsString;
   std::unordered_map<Int_t*, Int_t> defaultsInt;
   std::unordered_map<Short_t*, Short_t> defaultsShort;
   std::unordered_map<Long64_t*, Long64_t> defaultsLong;

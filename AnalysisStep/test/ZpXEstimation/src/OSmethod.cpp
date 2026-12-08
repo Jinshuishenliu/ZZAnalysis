@@ -1,5 +1,9 @@
 // Include classes
 #include <ZZAnalysis/AnalysisStep/test/ZpXEstimation/include/OSmethod.h>
+#include <ZZAnalysis/AnalysisStep/interface/HIG25003LeptonSelection.h>
+#include <memory>
+#include "TNamed.h"
+#include <ZZAnalysis/AnalysisStep/interface/HIG25003FakeRate.h>
 
 // Constructor
 //============================================================
@@ -9,6 +13,8 @@ OSmethod::OSmethod():Tree()
    _current_final_state = -999;
    _current_category = -999;
    _current_category_stxs = -999;
+   _fit_min = 70.;
+   _fit_max = 800.;
    
    _s_process.push_back("Data");
    _s_process.push_back("WZ");
@@ -25,38 +31,14 @@ OSmethod::OSmethod():Tree()
    _s_final_state.push_back("2mu2e");
    _s_final_state.push_back("4l");
    
-   _s_category.push_back("UnTagged");
-   _s_category.push_back("VBF1jTagged");
-   _s_category.push_back("VBF2jTagged");
-   _s_category.push_back("VHLeptTagged");
-   _s_category.push_back("VHHadrTagged");
-   _s_category.push_back("ttHLeptTagged");
-   _s_category.push_back("ttHHadrTagged");
-   _s_category.push_back("VHMETTagged");
+   _s_category.push_back("Untagged");
+   _s_category.push_back("VBFTagged");
+   _s_category.push_back("VHTagged");
    _s_category.push_back("Inclusive");
    
-   _s_category_stxs.push_back("ggH_0J_PTH_0_10");
-   _s_category_stxs.push_back("ggH_0J_PTH_10_200");
-   _s_category_stxs.push_back("ggH_1J_PTH_0_60");
-   _s_category_stxs.push_back("ggH_1J_PTH_60_120");
-   _s_category_stxs.push_back("ggH_1J_PTH_120_200");
-   _s_category_stxs.push_back("ggH_2J_PTH_0_60");
-   _s_category_stxs.push_back("ggH_2J_PTH_60_120");
-   _s_category_stxs.push_back("ggH_2J_PTH_120_200");
-   _s_category_stxs.push_back("ggH_PTH_200");
-   _s_category_stxs.push_back("ggH_VBF");
-   _s_category_stxs.push_back("VBF_1j");
-   _s_category_stxs.push_back("VBF_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_350_700_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_GT700_2j");
-   _s_category_stxs.push_back("VBF_2j_mjj_GT350_3j");
-   _s_category_stxs.push_back("VBF_GT200_2J");
-   _s_category_stxs.push_back("VH_Had");
-   _s_category_stxs.push_back("VBF_rest_VH");
-   _s_category_stxs.push_back("VH_lep_0_150");
-   _s_category_stxs.push_back("VH_Lep_GT150");
-   _s_category_stxs.push_back("ttH_Lep");
-   _s_category_stxs.push_back("ttH_Had");
+   _s_category_stxs.push_back("Untagged");
+   _s_category_stxs.push_back("VBFTagged");
+   _s_category_stxs.push_back("VHTagged");
    _s_category_stxs.push_back("Inclusive");
    
    _s_region.push_back("2P2F");
@@ -89,7 +71,7 @@ void OSmethod::FillFRHistos( TString input_file_data_name )
    input_file_data = TFile::Open( input_file_data_name);
    
    hCounters = (TH1F*)input_file_data->Get("CRZLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    input_tree_data = (TTree*)input_file_data->Get("CRZLTree/candTree");
    Init( input_tree_data, input_file_data_name , false);
@@ -130,9 +112,8 @@ void OSmethod::FillFRHistos( TString input_file_data_name )
       if ( abs(Z1Mass - 91.2) > 7. ) {_failZ1MassCut++; continue;}
       if ( (LepPt->at(0) > LepPt->at(1)) && (LepPt->at(0) < 20. || LepPt->at(1) < 10.) ) {_failLepPtCut++; continue;}
       if ( (LepPt->at(1) > LepPt->at(0)) && (LepPt->at(1) < 20. || LepPt->at(0) < 10.) ) {_failLepPtCut++; continue;}
-      if ( (fabs(LepEta->at(2)) > 2.5 ) && ( fabs(LepLepId->at(2)) == 11 || fabs(LepLepId->at(2)) == 13 )) {_failEtaCut++; continue;}
-      if ( (LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) && (fabs(LepLepId->at(2)) == 11)) { _failSipVtxCut++; continue;} // Included dxy/dz cuts for ele       
-      if ( (LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) && (fabs(LepLepId->at(2)) == 13)) { _failSipVtxCut++; continue;} // Included dxy/dz cuts for mu   
+      if (!passHIG25003LeptonAcceptance(LepLepId->at(2), LepPt->at(2), LepEta->at(2))) {_failEtaCut++; continue;}
+      if (!passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2))) {_failSipVtxCut++; continue;}
       // NB: Included SIP cut on muons that was removed when it was included in the muon BDT
       if ( PFMET > 25. ) {_failMETCut++; continue;}
       if ( (LepLepId->at(2) < 0 && LepLepId->at(0) > 0 && (p1+p3).M() < 4.) || (LepLepId->at(2) < 0 && LepLepId->at(1) > 0 && (p2+p3).M() < 4.) ) {_faillingJPsiMassCut++; continue;}
@@ -192,7 +173,7 @@ void OSmethod::FillDataMCPlots( TString input_file_data_name )
    input_file_data = TFile::Open( input_file_data_name);
    
    hCounters = (TH1F*)input_file_data->Get("CRZLLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
    Init( input_tree_data, input_file_data_name , true);
@@ -226,33 +207,20 @@ void OSmethod::FillDataMCPlots( TString input_file_data_name )
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
       
       _k_factor = calculate_K_factor(input_file_data_name);
       _event_weight = (_lumi * 1000 * xsec * _k_factor * overallEventWeight * L1prefiringWeight) / gen_sum_weights;
@@ -273,7 +241,7 @@ void OSmethod::FillDataMCPlots( TString input_file_data_name )
 void OSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_file_FR_name )
 {
    
-   FakeRates *FR = new FakeRates( input_file_FR_name );
+   std::unique_ptr<FakeRates> FR(new FakeRates(input_file_FR_name));
    
    input_file_data = TFile::Open( input_file_data_name);
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
@@ -302,9 +270,10 @@ void OSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_fi
       //nevents_CRLLos += 1;	
 
       // Included SIP and dxy/dz cuts for 3rd and 4th lepton                                                                                                                         
-      if ( (fabs(LepEta->at(2)) > 2.5) || (fabs(LepEta->at(3)) > 2.5) ) {continue;}
-      if ( ( LepSIP->at(2) > 4. || Lepdxy->at(2) > 0.5 || Lepdz->at(2) > 1.0) && (fabs(LepLepId->at(2)) == 11 || fabs(LepLepId->at(2)) == 13)) {continue;}
-      if ( ( LepSIP->at(3) > 4. || Lepdxy->at(3) > 0.5 || Lepdz->at(3) > 1.0) && (fabs(LepLepId->at(3)) == 11 || fabs(LepLepId->at(3)) == 13)) {continue;}
+      if (!passHIG25003LeptonAcceptance(LepLepId->at(2), LepPt->at(2), LepEta->at(2)) ||
+          !passHIG25003LeptonAcceptance(LepLepId->at(3), LepPt->at(3), LepEta->at(3))) continue;
+      if (!passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2)) ||
+          !passHIG25003LeptonVertex(LepSIP->at(3), Lepdxy->at(3), Lepdz->at(3))) continue;
 		
       if ( ZZMass < 70. ) continue;
 
@@ -320,33 +289,20 @@ void OSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_fi
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
 
       if ( test_bit(CRflag, CRZLLos_2P2F) )
       {
@@ -411,11 +367,11 @@ void OSmethod::MakeHistogramsZX( TString input_file_data_name, TString  input_fi
 void OSmethod::MakeZXMCContribution( TString input_file_data_name, TString  input_file_FR_name )
 {
    
-   FakeRates *FR = new FakeRates( input_file_FR_name );
+   std::unique_ptr<FakeRates> FR(new FakeRates(input_file_FR_name));
    input_file_data = TFile::Open( input_file_data_name);
    
    hCounters = (TH1F*)input_file_data->Get("CRZLLTree/Counters");
-   gen_sum_weights = (Long64_t)hCounters->GetBinContent(40);
+   gen_sum_weights = hCounters->GetBinContent(40);
    
    input_tree_data = (TTree*)input_file_data->Get("CRZLLTree/candTree");
    Init( input_tree_data, input_file_data_name , true);
@@ -436,6 +392,10 @@ void OSmethod::MakeZXMCContribution( TString input_file_data_name, TString  inpu
       nbytes += nb;
       
       if (!(test_bit(CRflag, CRZLLos_3P1F))) continue;
+      if (!passHIG25003LeptonAcceptance(LepLepId->at(2), LepPt->at(2), LepEta->at(2)) ||
+          !passHIG25003LeptonAcceptance(LepLepId->at(3), LepPt->at(3), LepEta->at(3)) ||
+          !passHIG25003LeptonVertex(LepSIP->at(2), Lepdxy->at(2), Lepdz->at(2)) ||
+          !passHIG25003LeptonVertex(LepSIP->at(3), Lepdxy->at(3), Lepdz->at(3)) || ZZMass < 70.) continue;
       
       _current_final_state = FindFinalState();
       
@@ -449,33 +409,20 @@ void OSmethod::MakeZXMCContribution( TString input_file_data_name, TString  inpu
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
       
-      _current_category = categoryMor18(  nExtraLep,
-					  nExtraZ,
-					  nCleanedJetsPt30,
-					  nCleanedJetsPt30BTagged_bTagSF,
-					  jetQGL,
-					  p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-					  p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-					  p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-					  p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-					  p_HadWH_mavjj_JECNominal,
-					  p_HadWH_mavjj_true_JECNominal,
-					  p_HadZH_mavjj_JECNominal,
-					  p_HadZH_mavjj_true_JECNominal,
-					  jetPhi,
-					  ZZMass,
-					  PFMET,
-					  false,// Use VHMET category
-					  false);// Use QG tagging
+      _current_category = categoryHIG25003(nExtraLep,
+                                           nCleanedJetsPt30,
+                                           nCleanedJetsPt30BTagged_bTagSF,
+                                           p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                           p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                           p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                           p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                           p_HadWH_mavjj_JECNominal,
+                                           p_HadWH_mavjj_true_JECNominal,
+                                           p_HadZH_mavjj_JECNominal,
+                                           p_HadZH_mavjj_true_JECNominal,
+                                           ZZMass);
       
-      _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
-                                                 DiJetMass,
-                                                 ZZPt,
-                                                 _current_category,
-                                                 ZZjjPt);
+      _current_category_stxs = _current_category;
       
       _k_factor = calculate_K_factor(input_file_data_name);
       _event_weight = (_lumi * 1000 * xsec * _k_factor * overallEventWeight * L1prefiringWeight) / gen_sum_weights;
@@ -602,6 +549,8 @@ void OSmethod::SaveFRHistos( TString file_name,  bool subtractWZ, bool remove_ne
    // Copy data histos to total histos, if there is no WZ subtraction this is the final histo for fake rate calculation
    for (int i_flav = 0; i_flav < num_of_flavours; i_flav++)
    {
+      passing[Settings::Total][i_flav]->Reset();
+      failing[Settings::Total][i_flav]->Reset();
       passing[Settings::Total][i_flav]->Add(passing[Settings::Data][i_flav], 1.);
       failing[Settings::Total][i_flav]->Add(failing[Settings::Data][i_flav], 1.);
    }
@@ -735,103 +684,50 @@ void OSmethod::SaveZXHistos( TString file_name , bool remove_negative_bins)
 //===============================================================
 void OSmethod::FillZXInclusive( bool remove_negative_bins )
 {
-  if ( remove_negative_bins )
-    {
-      for (int i_fs = 0; i_fs <= Settings::fs4l; i_fs++)
-	{
-	  for (int i_cat = 0; i_cat <= Settings::inclusive_stxs; i_cat++)
-	    {
-	      for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-      		{
-		  RemoveNegativeBins1D(h_from2P2F_SR[i_var][i_fs][i_cat]);
-		  RemoveNegativeBins1D(h_from2P2F_3P1F[i_var][i_fs][i_cat]);
-		  RemoveNegativeBins1D(h_from3P1F_SR_final[i_var][i_fs][i_cat]);
-		  RemoveNegativeBins1D(h_from3P1F_SR[i_var][i_fs][i_cat]);
-		  RemoveNegativeBins1D(h_from3P1F_SR_ZZonly[i_var][i_fs][i_cat]);
-		  
-		}
-	    }
-	}
+  for (int variation = 0; variation < num_of_fr_variations; ++variation) {
+    for (int finalState = 0; finalState < Settings::fs4l; ++finalState) {
+      for (int category = 0; category < Settings::inclusive_stxs; ++category) {
+        auto* corrected = h_from3P1F_SR_final[variation][finalState][category];
+        corrected->Reset();
+        corrected->Add(h_from3P1F_SR[variation][finalState][category]);
+        corrected->Add(h_from3P1F_SR_ZZonly[variation][finalState][category], -1.);
+        corrected->Add(h_from2P2F_SR[variation][finalState][category], -2.);
+        auto* estimate = histos_ZX[variation][finalState][category];
+        estimate->Reset();
+        estimate->Add(h_from3P1F_SR[variation][finalState][category]);
+        estimate->Add(h_from3P1F_SR_ZZonly[variation][finalState][category], -1.);
+        estimate->Add(h_from2P2F_SR[variation][finalState][category], -1.);
+        if (remove_negative_bins) RemoveNegativeBins1D(estimate);
+      }
     }
-	
-  for (int i_fs = 0; i_fs < Settings::fs4l; i_fs++)
-    {
-      for (int i_cat = 0; i_cat < Settings::inclusive_stxs; i_cat++)
-	{
-	  for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-	    {
-	      h_from2P2F_SR[i_var][i_fs][Settings::inclusive_stxs]->Add(h_from2P2F_SR[i_var][i_fs][i_cat]);
-	      h_from2P2F_SR[i_var][Settings::fs4l][i_cat]    ->Add(h_from2P2F_SR[i_var][i_fs][i_cat]);
-	      
-	      h_from2P2F_3P1F[i_var][i_fs][Settings::inclusive_stxs]->Add(h_from2P2F_3P1F[i_var][i_fs][i_cat]);
-	      h_from2P2F_3P1F[i_var][Settings::fs4l][i_cat]    ->Add(h_from2P2F_3P1F[i_var][i_fs][i_cat]);
-	      
-	      h_from3P1F_SR_final[i_var][i_fs][Settings::inclusive_stxs]->Add(h_from3P1F_SR_final[i_var][i_fs][i_cat]);
-	      h_from3P1F_SR_final[i_var][Settings::fs4l][i_cat]    ->Add(h_from3P1F_SR_final[i_var][i_fs][i_cat]);
-	      
-	      h_from3P1F_SR[i_var][i_fs][Settings::inclusive_stxs]->Add(h_from3P1F_SR[i_var][i_fs][i_cat]);
-	      h_from3P1F_SR[i_var][Settings::fs4l][i_cat]    ->Add(h_from3P1F_SR[i_var][i_fs][i_cat]);
-	      
-	      h_from3P1F_SR_ZZonly[i_var][i_fs][Settings::inclusive_stxs]->Add(h_from3P1F_SR_ZZonly[i_var][i_fs][i_cat]);
-	      h_from3P1F_SR_ZZonly[i_var][Settings::fs4l][i_cat]    ->Add(h_from3P1F_SR_ZZonly[i_var][i_fs][i_cat]);
-	    }
-	}
+  }
+
+  const auto aggregate = [](auto& histograms) {
+    for (int variation = 0; variation < num_of_fr_variations; ++variation) {
+      for (int finalState = 0; finalState <= Settings::fs4l; ++finalState) {
+        histograms[variation][finalState][Settings::inclusive_stxs]->Reset();
+      }
+      for (int category = 0; category < Settings::inclusive_stxs; ++category) {
+        histograms[variation][Settings::fs4l][category]->Reset();
+      }
+      for (int finalState = 0; finalState < Settings::fs4l; ++finalState) {
+        for (int category = 0; category < Settings::inclusive_stxs; ++category) {
+          auto* leaf = histograms[variation][finalState][category];
+          histograms[variation][finalState][Settings::inclusive_stxs]->Add(leaf);
+          histograms[variation][Settings::fs4l][category]->Add(leaf);
+        }
+        histograms[variation][Settings::fs4l][Settings::inclusive_stxs]->Add(
+          histograms[variation][finalState][Settings::inclusive_stxs]);
+      }
     }
-  
-  for (int i_fs = 0; i_fs <= Settings::fs4l; i_fs++)
-    {
-      for (int i_cat = 0; i_cat <= Settings::inclusive_stxs; i_cat++)
-	{
-	  for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-	    {
-	      h_from3P1F_SR_final[i_var][i_fs][i_cat]->Add(h_from3P1F_SR[i_var][i_fs][i_cat], 1.);
-	      h_from3P1F_SR_final[i_var][i_fs][i_cat]->Add(h_from3P1F_SR_ZZonly[i_var][i_fs][i_cat], -1.);
-	      h_from3P1F_SR_final[i_var][i_fs][i_cat]->Add(h_from2P2F_SR[i_var][i_fs][i_cat], -2.);
-	    }
-	}
-    }
-  
-  if ( remove_negative_bins )
-    {
-      for (int i_fs = 0; i_fs <= Settings::fs4l; i_fs++)
-	{
-	  for (int i_cat = 0; i_cat <= Settings::inclusive_stxs; i_cat++)
-	    {
-	      for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-      		{
-		  RemoveNegativeBins1D(h_from3P1F_SR_final[i_var][i_fs][i_cat]);
-		}
-	    }
-	}
-    }
-  
-  for (int i_fs = 0; i_fs < Settings::fs4l; i_fs++)
-    {
-      for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-	{
-	  h_from2P2F_SR[i_var][Settings::fs4l][Settings::inclusive_stxs]->Add(h_from2P2F_SR[i_var][i_fs][Settings::inclusive_stxs]);
-	  h_from2P2F_3P1F[i_var][Settings::fs4l][Settings::inclusive_stxs]->Add(h_from2P2F_3P1F[i_var][i_fs][Settings::inclusive_stxs]);
-	  h_from3P1F_SR_final[i_var][Settings::fs4l][Settings::inclusive_stxs]->Add(h_from3P1F_SR_final[i_var][i_fs][Settings::inclusive_stxs]);
-	  h_from3P1F_SR[i_var][Settings::fs4l][Settings::inclusive_stxs]->Add(h_from3P1F_SR[i_var][i_fs][Settings::inclusive_stxs]);
-	  h_from3P1F_SR_ZZonly[i_var][Settings::fs4l][Settings::inclusive_stxs]->Add(h_from3P1F_SR_ZZonly[i_var][i_fs][Settings::inclusive_stxs]);
-	}
-      
-    }
-  
-  for (int i_fs = 0; i_fs <= Settings::fs4l; i_fs++)
-    {
-      for (int i_cat = 0; i_cat <= Settings::inclusive_stxs; i_cat++)
-	{
-	  for(int i_var = 0; i_var < num_of_fr_variations; i_var++)
-	    {
-	      histos_ZX[i_var][i_fs][i_cat]->Add(h_from3P1F_SR_final[i_var][i_fs][i_cat], 1.);
-	      histos_ZX[i_var][i_fs][i_cat]->Add(h_from2P2F_SR[i_var][i_fs][i_cat], 1.);
-	    }
-	}
-    }
-  
-  
-  cout << "[INFO] All Z+X histograms summed." << endl;
+  };
+  aggregate(h_from2P2F_SR);
+  aggregate(h_from2P2F_3P1F);
+  aggregate(h_from3P1F_SR);
+  aggregate(h_from3P1F_SR_ZZonly);
+  aggregate(h_from3P1F_SR_final);
+  aggregate(histos_ZX);
+  cout << "[INFO] All Z+X histograms rebuilt from exclusive raw components." << endl;
 }
 //===============================================================
 
@@ -1279,13 +1175,13 @@ void OSmethod::FitZX( TString folder )
 			gStyle->SetStatW(0.2);
 			gStyle->SetStatH(0.2);
 
-                        fit_function = new TF1("fit_function","[0]*TMath::Landau(x, [1], [2])",70,800);
+                        fit_function = new TF1("fit_function","[0]*TMath::Landau(x, [1], [2])",_fit_min,_fit_max);
                         fit_function->SetParNames("Constant","MPV","#sigma");
                         fit_function->SetParameter(0,1.);
                         fit_function->SetParameter(1,100.);
                         fit_function->SetParameter(2,10.);
 			
-			histos_ZX[Settings::nominal][i_fs][i_cat]->Fit("fit_function");
+				histos_ZX[Settings::nominal][i_fs][i_cat]->Fit("fit_function", "R");
 			histos_ZX[Settings::nominal][i_fs][i_cat]->Draw("");
 			
 			// Draw lumi
@@ -1317,6 +1213,39 @@ void OSmethod::SubtractWZ()
 //===============================================================
 
 //===============================================================
+void OSmethod::ProduceAggregateFakeRates( TString file_name )
+{
+   TFile output(file_name, "RECREATE");
+   if (output.IsZombie()) throw std::runtime_error("Cannot write aggregate fake-rate measurement");
+   TNamed("HIG25003_FR_PROFILE", "aggregate_signed_adaptive_v1").Write();
+   for (int flavour = 0; flavour < num_of_flavours; ++flavour) {
+      for (int region = 0; region < num_of_eta_bins; ++region) {
+         std::vector<hig25003::FakeRateBin> bins;
+         for (int index = flavour == Settings::ele ? 1 : 0; index < _n_pT_bins - 1; ++index) {
+            double passingError = 0., failingError = 0.;
+            const int first = passing[Settings::Total][flavour]->GetXaxis()->FindBin(_pT_bins[index]);
+            const int last = passing[Settings::Total][flavour]->GetXaxis()->FindBin(_pT_bins[index + 1]) - 1;
+            const double pass = passing[Settings::Total][flavour]->IntegralAndError(first, last, region + 1, region + 1, passingError);
+            const double fail = failing[Settings::Total][flavour]->IntegralAndError(first, last, region + 1, region + 1, failingError);
+            bins.push_back({_pT_bins[index], _pT_bins[index + 1], pass, fail,
+                            passingError * passingError, failingError * failingError});
+         }
+         bins = hig25003::mergeUnstableFakeRateBins(bins);
+         TGraphErrors graph;
+         const TString name = "FR_OS_" + TString(flavour == Settings::ele ? "electron_" : "muon_") +
+                              TString(region == Settings::EB ? "EB" : "EE");
+         graph.SetName(name);
+         for (unsigned int index = 0; index < bins.size(); ++index) {
+            const auto& bin = bins[index];
+            graph.SetPoint(index, .5 * (bin.low + bin.high), bin.value());
+            graph.SetPointError(index, .5 * (bin.high - bin.low), bin.error());
+         }
+         graph.Write();
+      }
+   }
+   output.Close();
+}
+
 void OSmethod::ProduceFakeRates( TString file_name )
 {
    for(int i_pT_bin = 0; i_pT_bin < _n_pT_bins - 1; i_pT_bin++ )
@@ -1551,7 +1480,7 @@ void OSmethod::PlotFR()
 //===============================================================
 void OSmethod::RemoveNegativeBins1D(TH1F *h)
 {
-   for (int i_bin_x = 1; i_bin_x <= h->GetXaxis()->GetNbins(); i_bin_x++)
+   for (int i_bin_x = 0; i_bin_x <= h->GetXaxis()->GetNbins() + 1; i_bin_x++)
    {
       if( h->GetBinContent(i_bin_x) < 0.) h->SetBinContent(i_bin_x, 0);
    }
@@ -1590,6 +1519,14 @@ void OSmethod::Set_pT_binning(int size, float *bins)
 void OSmethod::SetLumi(float lumi)
 {
    _lumi = lumi;
+}
+//===============================================================
+
+//===============================================================
+void OSmethod::SetFitRange(float fit_min, float fit_max)
+{
+   _fit_min = fit_min;
+   _fit_max = fit_max;
 }
 //===============================================================
 
@@ -1790,8 +1727,3 @@ void OSmethod::SavePlots( TCanvas *c, TString name)
    //gSystem->Exec("convert -density 300 -quality 100 " + name + ".eps " + name + ".png");
 }
 //=======================================
-
-
-
-
-

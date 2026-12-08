@@ -122,27 +122,21 @@ void Plotter::MakeHistograms( TString input_file_name , int year)
          jetPgOverPq[j] = 1./JetQGLikelihood->at(j) - 1.;
       }
 
-      _current_category = categoryMor18(nExtraLep,
-                                        nExtraZ,
-                                        nCleanedJetsPt30,
-                                        nCleanedJetsPt30BTagged_bTagSF,
-                                        jetQGL,
-                                        p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-                                        p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-                                        p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-                                        p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-                                        p_HadWH_mavjj_JECNominal,
-                                        p_HadWH_mavjj_true_JECNominal,
-                                        p_HadZH_mavjj_JECNominal,
-                                        p_HadZH_mavjj_true_JECNominal,
-                                        jetPhi,
-                                        ZZMass,
-                                        PFMET,
-                                        false,// Use VHMET category
-                                        false);// Use QG tagging
+      const int hig25003Category = categoryHIG25003(nExtraLep,
+                                                    nCleanedJetsPt30,
+                                                    nCleanedJetsPt30BTagged_bTagSF,
+                                                    p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                                    p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                                    p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                                    p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                                    p_HadWH_mavjj_JECNominal,
+                                                    p_HadWH_mavjj_true_JECNominal,
+                                                    p_HadZH_mavjj_JECNominal,
+                                                    p_HadZH_mavjj_true_JECNominal,
+                                                    ZZMass);
+      _current_category = (hig25003Category == VBFTaggedHIG25003) ? Settings::VBF_2j_tagged :
+                          (hig25003Category == VHTaggedHIG25003) ? Settings::VH_hadron_tagged :
+                                                                   Settings::untagged;
 
       _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,
                                                 DiJetMass,
@@ -526,27 +520,21 @@ void Plotter::MakeHistogramsZX( TString input_file_data_name, TString  input_fil
 
       // Find current category
 
-      _current_category = categoryMor18(nExtraLep,
-                                        nExtraZ,
-                                        nCleanedJetsPt30,
-                                        nCleanedJetsPt30BTagged_bTagSF,
-                                        jetQGL,
-                                        p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
-                                        p_JQCD_SIG_ghg2_1_JHUGen_JECNominal,
-                                        p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        p_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        pAux_JVBF_SIG_ghv1_1_JHUGen_JECNominal,
-                                        p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
-                                        p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
-                                        p_HadWH_mavjj_JECNominal,
-                                        p_HadWH_mavjj_true_JECNominal,
-                                        p_HadZH_mavjj_JECNominal,
-                                        p_HadZH_mavjj_true_JECNominal,
-                                        jetPhi,
-                                        ZZMass,
-                                        PFMET,
-                                        false,// Use VHMET category
-                                        false);// Use QG tagging
+      const int hig25003Category = categoryHIG25003(nExtraLep,
+                                                    nCleanedJetsPt30,
+                                                    nCleanedJetsPt30BTagged_bTagSF,
+                                                    p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+                                                    p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+                                                    p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+                                                    p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+                                                    p_HadWH_mavjj_JECNominal,
+                                                    p_HadWH_mavjj_true_JECNominal,
+                                                    p_HadZH_mavjj_JECNominal,
+                                                    p_HadZH_mavjj_true_JECNominal,
+                                                    ZZMass);
+      _current_category = (hig25003Category == VBFTaggedHIG25003) ? Settings::VBF_2j_tagged :
+                          (hig25003Category == VHTaggedHIG25003) ? Settings::VH_hadron_tagged :
+                                                                   Settings::untagged;
 
 
       _current_category_stxs = stage1_reco_1p1 ( nCleanedJetsPt30,

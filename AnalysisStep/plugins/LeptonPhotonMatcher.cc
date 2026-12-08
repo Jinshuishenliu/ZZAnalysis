@@ -200,7 +200,7 @@ LeptonPhotonMatcher::produce(edm::Event& iEvent, const edm::EventSetup& iSetup)
       }
       
       //---------------------
-      // Loop over pat::Electron (keeping all preselected photons up to |eta|<2.5)
+      // Loop over pat::Electron (keeping all preselected photons up to |eta|<2.4)
       //---------------------
       for (unsigned int j = 0; j< electronHandle->size(); ++j){
         //      const pat::Electron* e = ((*electronHandle)[j]).get();
@@ -452,4 +452,3 @@ PhotonPtr LeptonPhotonMatcher::selectFSR(const PhotonPtrVector& photons, const r
 
 #include <FWCore/Framework/interface/MakerMacros.h>
 DEFINE_FWK_MODULE(LeptonPhotonMatcher);
-

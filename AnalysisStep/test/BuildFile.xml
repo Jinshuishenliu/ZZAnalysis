@@ -37,3 +37,16 @@
 <library   file="Ntuplizers/*.cc" name="ZZAnalysisAnalysisStepTestNtupleFactories">
   <flags   EDM_PLUGIN="1"/>
 </library>
+
+<bin file="testHIG25003Comparators.cpp" name="testHIG25003Comparators">
+  <flags TEST_RUNNER_ARGS=""/>
+</bin>
+<test name="testHIG25003Prefetch" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003Prefetch.py"/>
+<test name="testHIG25003Bootstrap" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003Bootstrap.py"/>
+<test name="testHIG25003Transfer" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003Transfer.py"/>
+<test name="testHIG25003NtupleSystematics" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003NtupleSystematics.py"/>
+<test name="testHIG25003Configuration" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003Configuration.py"/>
+<test name="testHIG25003LHECrossFeed" command="python ${LOCALTOP}/src/ZZAnalysis/AnalysisStep/test/testHIG25003LHECrossFeed.py"/>
+<bin file="testHIG25003FakeRate.cpp" name="testHIG25003FakeRate">
+  <flags TEST_RUNNER_ARGS=""/>
+</bin>

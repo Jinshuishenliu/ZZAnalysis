@@ -10,6 +10,9 @@
 #include <memory>
 #include <cmath>
 #include <algorithm>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <limits.h>
 
 // user include files
 #include "FWCore/Framework/interface/Frameworkfwd.h"
@@ -42,6 +45,7 @@
 #include <DataFormats/JetReco/interface/PFJetCollection.h>
 #include <DataFormats/Math/interface/LorentzVector.h>
 #include <CommonTools/UtilAlgos/interface/TFileService.h>
+#include <TNamed.h>
 #include <DataFormats/Common/interface/MergeableCounter.h>
 #include <DataFormats/VertexReco/interface/Vertex.h>
 #include "SimDataFormats/PileupSummaryInfo/interface/PileupSummaryInfo.h"
@@ -53,6 +57,7 @@
 #include <ZZAnalysis/AnalysisStep/interface/DaughterDataHelpers.h>
 #include <ZZAnalysis/AnalysisStep/interface/FinalStates.h>
 #include <ZZAnalysis/AnalysisStep/interface/MCHistoryTools.h>
+#include <ZZAnalysis/AnalysisStep/interface/Category.h>
 //#include <ZZAnalysis/AnalysisStep/interface/PileUpWeight.h>
 #include <ZZAnalysis/AnalysisStep/interface/PileUpWeight.h>
 #include "SimDataFormats/HTXS/interface/HiggsTemplateCrossSections.h"
@@ -207,6 +212,9 @@ namespace {
   Float_t ZZMassErr  = 0;
   Float_t ZZMassErrCorr  = 0;
   Float_t ZZMassPreFSR  = 0;
+  Float_t D_bkg_HIG25003 = -99;
+  Float_t D_int_HIG25003 = -99;
+  Short_t EventCat_HIG25003 = -1;
   Short_t ZZsel  = 0;
   Float_t ZZPt  = 0;
   Float_t ZZEta  = 0;
@@ -692,6 +700,30 @@ private:
   bool apply_K_NNLOQCD_ZZQQB;
   bool apply_K_NLOEW_ZZQQB;
   bool apply_QCD_GGF_UNCERT;
+  bool runHTXS;
+  bool storeLHERawWeights;
+  bool storeMELAJetCounts;
+  std::vector<short> HIG25003MELAJetCounts;
+  std::vector<short> HIG25003MELABTagCounts;
+  Int_t HIG25003MELABTagCountUp = -1;
+  Int_t HIG25003MELABTagCountDn = -1;
+  Double_t LHERawOriginalWeight = 0.;
+  Double_t LHERawPDFCentralWeight = 0.;
+  Double_t LHERawMemberZeroWeight = 0.;
+  Double_t LHEPDFCentralWeightFactor = 1.;
+  Int_t LHERawWeightSchemaVersion = 2;
+  Int_t LHEPDFVariationMode = 0;
+  std::string LHERawPDFCentralWeightID;
+  std::string LHERawMemberZeroWeightID;
+  std::vector<std::string> LHEPDFVariationWeightIDs;
+  std::vector<double> LHERawWeights;
+  std::vector<std::string> LHERawWeightIDs;
+  Bool_t GenPDFPresent = false;
+  Double_t GenPDFScale = 0., GenPDFx1 = 0., GenPDFx2 = 0.;
+  Double_t GenPDFvalue1 = 0., GenPDFvalue2 = 0.;
+  Int_t GenPDFid1 = 0, GenPDFid2 = 0, GenPSWeightCount = 0;
+  Bool_t PythiaWeightFullAvailable = false;
+  std::vector<double> GenPSWeights;
 
   edm::EDGetTokenT<edm::View<reco::Candidate> > genParticleToken;
   edm::Handle<edm::View<reco::Candidate> > genParticles;
@@ -814,6 +846,9 @@ HZZ4lNtupleMaker::HZZ4lNtupleMaker(const edm::ParameterSet& pset) :
   apply_K_NNLOQCD_ZZQQB(pset.getParameter<bool>("Apply_K_NNLOQCD_ZZQQB")),
   apply_K_NLOEW_ZZQQB(pset.getParameter<bool>("Apply_K_NLOEW_ZZQQB")),
   apply_QCD_GGF_UNCERT(pset.getParameter<bool>("Apply_QCD_GGF_UNCERT")),
+  runHTXS(pset.existsAs<bool>("runHTXS") ? pset.getParameter<bool>("runHTXS") : true),
+  storeLHERawWeights(pset.existsAs<bool>("storeLHERawWeights") && pset.getParameter<bool>("storeLHERawWeights")),
+  storeMELAJetCounts(pset.existsAs<bool>("storeMELAJetCounts") && pset.getParameter<bool>("storeMELAJetCounts")),
 
   pileUpReweight(nullptr),
   sampleName(pset.getParameter<string>("sampleName")),
@@ -823,6 +858,20 @@ HZZ4lNtupleMaker::HZZ4lNtupleMaker(const edm::ParameterSet& pset) :
   printedLHEweightwarning(false),
   firstRun(true)
 {
+  if (pset.existsAs<bool>("requirePinnedMELALibrary") && pset.getParameter<bool>("requirePinnedMELALibrary")) {
+    const char* release = std::getenv("CMSSW_BASE");
+    const char* architecture = std::getenv("SCRAM_ARCH");
+    if (!release || !architecture) throw cms::Exception("MELARuntime") << "Missing CMSSW runtime";
+    const std::string expected = std::string(release) + "/lib/" + architecture + "/libJHUGenMELAMELA.so";
+    Dl_info libraryInfo;
+    char loadedPath[PATH_MAX], expectedPath[PATH_MAX];
+    if (!dladdr(reinterpret_cast<void*>(&TVar::ProcessName), &libraryInfo) ||
+        !realpath(libraryInfo.dli_fname, loadedPath) || !realpath(expected.c_str(), expectedPath) ||
+        std::string(loadedPath) != expectedPath)
+      throw cms::Exception("MELARuntime") << "HIG25003 requires the rebuilt CMSSW MELA library first in LD_LIBRARY_PATH: " << expected;
+    edm::Service<TFileService> files;
+    files->make<TNamed>("HIG25003LoadedMELALibrary", loadedPath);
+  }
   //cout<< "Beginning Constructor\n\n\n" <<endl;
   consumesMany<std::vector< PileupSummaryInfo > >();
   genParticleToken = consumes<edm::View<reco::Candidate> >(edm::InputTag("prunedGenParticles"));
@@ -863,6 +912,9 @@ HZZ4lNtupleMaker::HZZ4lNtupleMaker(const edm::ParameterSet& pset) :
   }
 
   isMC = myHelper.isMC();
+  if (apply_QCD_GGF_UNCERT && (!isMC || !runHTXS)) {
+    throw cms::Exception("Configuration") << "Apply_QCD_GGF_UNCERT requires MC and runHTXS=true";
+  }
 
   if( isMC )
   {
@@ -891,7 +943,7 @@ HZZ4lNtupleMaker::HZZ4lNtupleMaker(const edm::ParameterSet& pset) :
       year, LHEHandler::tryNNPDF30, LHEHandler::tryNLO, LHEHandler::CMS_Run2_UL
     );
     metCorrHandler = new METCorrectionHandler(Form("%i", year));
-    htxsToken = consumes<HTXS::HiggsClassification>(edm::InputTag("rivetProducerHTXS","HiggsClassification"));
+    if (runHTXS) htxsToken = consumes<HTXS::HiggsClassification>(edm::InputTag("rivetProducerHTXS","HiggsClassification"));
     pileUpReweight = new PileUpWeight(myHelper.sampleType(), myHelper.setup());
   }
 
@@ -1097,7 +1149,7 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
     event.getByToken(GENCandidatesToken, GENCandidates);//ATMELA
 
     edm::Handle<HTXS::HiggsClassification> htxs;
-    event.getByToken(htxsToken,htxs);
+    if (runHTXS) event.getByToken(htxsToken,htxs);
 
     MCHistoryTools mch(event, sampleName, genParticles, genInfo, genJets, packedgenParticles);
     genFinalState = mch.genFinalState();
@@ -1206,6 +1258,22 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
     //-------- AT End GENlevel
 
     const auto& genweights = genInfo->weights();
+    GenPSWeightCount = genweights.size();
+    PythiaWeightFullAvailable = genweights.size() == 46 && std::isfinite(genweights[0]) && genweights[0] != 0.;
+    if (storeLHERawWeights) {
+      GenPSWeights = genweights;
+      GenPDFPresent = genInfo->hasPDF();
+      if (GenPDFPresent) {
+        auto const* pdf = genInfo->pdf();
+        GenPDFScale = pdf->scalePDF;
+        GenPDFx1 = pdf->x.first;
+        GenPDFx2 = pdf->x.second;
+        GenPDFvalue1 = pdf->xPDF.first;
+        GenPDFvalue2 = pdf->xPDF.second;
+        GenPDFid1 = pdf->id.first;
+        GenPDFid2 = pdf->id.second;
+      }
+    }
     if (genweights.size() > 1){
       if ((genweights.size() != 14 && genweights.size() != 46) || genweights[0] != genweights[1]){
         cms::Exception e("GenWeights");
@@ -1213,6 +1281,8 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
         for (auto w : genweights) e << w << " ";
         throw e;
       }
+    }
+    if (PythiaWeightFullAvailable) {
       auto nominal = genweights[0];
       
       // see twiki here with definitions and order : https://twiki.cern.ch/twiki/bin/view/CMS/HowToPDF#Parton_shower_weights
@@ -1237,14 +1307,16 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
       PythiaWeight_fsr_muR0p5 = PythiaWeight_fsr_muR4 = PythiaWeight_fsr_muR0p25 = 1;
     }
 
-   htxsNJets = htxs->jets30.size();
-   htxsHPt = htxs->higgs.Pt();
-   htxs_stage0_cat = htxs->stage0_cat;
-   htxs_stage1p0_cat = htxs->stage1_cat_pTjet30GeV;
-   htxs_stage1p1_cat = htxs->stage1_1_cat_pTjet30GeV;
-   htxs_stage1p2_cat = htxs->stage1_2_cat_pTjet30GeV;
-   htxs_errorCode=htxs->errorCode;
-   htxs_prodMode= htxs->prodMode;
+   if (runHTXS) {
+     htxsNJets = htxs->jets30.size();
+     htxsHPt = htxs->higgs.Pt();
+     htxs_stage0_cat = htxs->stage0_cat;
+     htxs_stage1p0_cat = htxs->stage1_cat_pTjet30GeV;
+     htxs_stage1p1_cat = htxs->stage1_1_cat_pTjet30GeV;
+     htxs_stage1p2_cat = htxs->stage1_2_cat_pTjet30GeV;
+     htxs_errorCode=htxs->errorCode;
+     htxs_prodMode= htxs->prodMode;
+   }
 
    genExtInfo = mch.genAssociatedFS();
 
@@ -1339,8 +1411,24 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
       event.getManyByType(lhe_handles);
       if (!lhe_handles.empty()){
         lhe_evt = lhe_handles.front();
+        if (storeLHERawWeights) {
+          LHERawOriginalWeight = lhe_evt->originalXWGTUP();
+          for (auto const& weight : lhe_evt->weights()) {
+            LHERawWeightIDs.push_back(weight.id);
+            LHERawWeights.push_back(weight.wgt);
+          }
+        }
         lheHandler->setHandle(&lhe_evt);
         lheHandler->extract();
+        if (storeLHERawWeights) {
+          LHERawPDFCentralWeight = lheHandler->getSelectedPDFCentralWeight();
+          LHERawMemberZeroWeight = lheHandler->getRawMemberZeroWeight();
+          LHEPDFCentralWeightFactor = lheHandler->getWeightRescale();
+          LHERawPDFCentralWeightID = lheHandler->getSelectedPDFCentralWeightID();
+          LHERawMemberZeroWeightID = lheHandler->getRawMemberZeroWeightID();
+          LHEPDFVariationWeightIDs = lheHandler->getSelectedPDFVariationIDs();
+          LHEPDFVariationMode = lheHandler->getSelectedPDFVariationMode();
+        }
         FillLHECandidate(); // Also writes weights
         lheHandler->clear();
       }
@@ -1599,7 +1687,7 @@ void HZZ4lNtupleMaker::analyze(const edm::Event& event, const edm::EventSetup& e
 	  {
 		  ggH_NNLOPS_weight = gr_NNLOPSratio_pt_powheg_1jet->Eval(min((double)htxsHPt,625.0));
 		  ggH_NNLOPS_weight_unc=(gr_NNLOPSratio_pt_powheg_1jet->GetErrorY(FindBinValue(gr_NNLOPSratio_pt_powheg_1jet,min((double)htxsHPt,125.0))))/ggH_NNLOPS_weight;
-	  }
+  }
 	  else if (htxsNJets==2)
 	  {
 		  ggH_NNLOPS_weight = gr_NNLOPSratio_pt_powheg_2jet->Eval(min((double)htxsHPt,800.0));
@@ -2233,6 +2321,17 @@ void HZZ4lNtupleMaker::FillCandidate(const pat::CompositeCandidate& cand, bool e
   //myTree->createNewCandidate(); // this doesn't do anything anymore
 
   //Reinitialize the per-candidate vectors (necessary because in CRs we can store more than 1 candidate per event)
+  if (storeMELAJetCounts) {
+    HIG25003MELAJetCounts.clear();
+    HIG25003MELABTagCounts.clear();
+    for (unsigned index = 0; index < 27; ++index) {
+      const auto suffix = std::to_string(index);
+      HIG25003MELAJetCounts.push_back(cand.userInt("HIG25003MELAJetCount" + suffix));
+      HIG25003MELABTagCounts.push_back(cand.userInt("HIG25003MELABTagCount" + suffix));
+    }
+    HIG25003MELABTagCountUp = cand.userInt("HIG25003MELABTagCountUp");
+    HIG25003MELABTagCountDn = cand.userInt("HIG25003MELABTagCountDn");
+  }
   LepPt.clear();
   LepEta.clear();
   LepPhi.clear();
@@ -2271,6 +2370,9 @@ void HZZ4lNtupleMaker::FillCandidate(const pat::CompositeCandidate& cand, bool e
   LepSigma_Phi_Dn.clear();
 
   TLE_dR_Z = -1;
+  D_bkg_HIG25003 = -99;
+  D_int_HIG25003 = -99;
+  EventCat_HIG25003 = -1;
   fsrPt.clear();
   fsrEta.clear();
   fsrPhi.clear();
@@ -2326,7 +2428,28 @@ void HZZ4lNtupleMaker::FillCandidate(const pat::CompositeCandidate& cand, bool e
     // Get MELA probabilities
     pushRecoMELABranches(cand);
 
-  }
+    // HIG-25-003 observables:
+    // D_bkg = P_ggH_LO / (P_ggH_LO + P_qqZZ)
+    // D_int = P_int(ggH_LO, ggZZ) / (2 * sqrt(P_ggH_LO * P_ggZZ))
+    if (cand.hasUserFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM")
+        && cand.hasUserFloat("p_QQB_BKG_MCFM")) {
+      const float p_ggH_LO = cand.userFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM");
+      const float p_qqZZ = cand.userFloat("p_QQB_BKG_MCFM");
+      const float denom = p_ggH_LO + p_qqZZ;
+      if (denom > 0.f) D_bkg_HIG25003 = p_ggH_LO / denom;
+    }
+
+    if (cand.hasUserFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM")
+        && cand.hasUserFloat("p_GG_BKG_MCFM")
+        && cand.hasUserFloat("p_GG_BSI_kappaTopBot_1_ghz1_1_MCFM")) {
+      const float p_ggH_LO = cand.userFloat("p_GG_SIG_kappaTopBot_1_ghz1_1_MCFM");
+      const float p_ggZZ = cand.userFloat("p_GG_BKG_MCFM");
+      const float p_BSI = cand.userFloat("p_GG_BSI_kappaTopBot_1_ghz1_1_MCFM");
+      const float denom = 2.f * std::sqrt(p_ggH_LO * p_ggZZ);
+      if (denom > 0.f) D_int_HIG25003 = (p_BSI - p_ggH_LO - p_ggZZ) / denom;
+    }
+
+	  }
 
   //Z1 and Z2 variables
   const reco::Candidate* Z1;
@@ -2372,7 +2495,7 @@ void HZZ4lNtupleMaker::FillCandidate(const pat::CompositeCandidate& cand, bool e
     bool candPass70Z2Loose = cand.userFloat("Z2Mass") &&
                              cand.userFloat("MAllComb") &&
                              cand.userFloat("pt1")>20 && cand.userFloat("pt2")>10. &&
-                             ZZMass>70.;
+                             ZZMass>=70.;
     bool candPassFullSel70 = cand.userFloat("SR");
     bool candPassFullSel   = cand.userFloat("FullSel");
     bool candIsBest = cand.userFloat("isBestCand");
@@ -2511,6 +2634,22 @@ void HZZ4lNtupleMaker::FillCandidate(const pat::CompositeCandidate& cand, bool e
     nExtraLep = cand.userFloat("nExtraLep"); // Why is this still a float at this point?
     nExtraZ=cand.userFloat("nExtraZ");
 
+    const auto getUserFloatOrZero = [&cand](const char* userFloatName) {
+      return cand.hasUserFloat(userFloatName) ? cand.userFloat(userFloatName) : 0.f;
+    };
+    EventCat_HIG25003 = categoryHIG25003(nExtraLep,
+                                         nCleanedJetsPt30,
+                                         nCleanedJetsPt30BTagged_bTagSF,
+                                         getUserFloatOrZero("p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal"),
+                                         getUserFloatOrZero("p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal"),
+                                         getUserFloatOrZero("p_HadWH_SIG_ghw1_1_JHUGen_JECNominal"),
+                                         getUserFloatOrZero("p_HadZH_SIG_ghz1_1_JHUGen_JECNominal"),
+                                         getUserFloatOrZero("p_HadWH_mavjj_JECNominal"),
+                                         getUserFloatOrZero("p_HadWH_mavjj_true_JECNominal"),
+                                         getUserFloatOrZero("p_HadZH_mavjj_JECNominal"),
+                                         getUserFloatOrZero("p_HadZH_mavjj_true_JECNominal"),
+                                         ZZMass);
+
     //Fill the info on the extra leptons
     for (int iExtraLep=1; iExtraLep<=(int)nExtraLep; iExtraLep++){
       TString extraString;extraString.Form("ExtraLep%d",iExtraLep);
@@ -2616,7 +2755,7 @@ void HZZ4lNtupleMaker::endJob()
   hCounter->SetBinContent(41,gen_sumGenMCWeight); // sum of MC weight, including reweighting to NNPDF 3.0
   hCounter->SetBinContent(42,gen_sumPUWeight);
   hCounter->SetBinContent(43,gen_sumGenMCWeightOriginal); // sum of orignal MC weitghs (without reweighting to NNPDF 3.0)
-  hCounter->SetBinContent(43,gen_sumGenWeightRescale);    // sum of weights applied to reweight to NNPDF 3.0
+  hCounter->SetBinContent(44,gen_sumGenWeightRescale);
 
   TH1 *h[1] ={ hCounter };
   for (int i = 0; i < 1; i++) {
@@ -2669,6 +2808,20 @@ void HZZ4lNtupleMaker::beginRun(edm::Run const& iRun, edm::EventSetup const&)
 // ------------ method called when ending the processing of a run  ------------
 void HZZ4lNtupleMaker::endRun(edm::Run const& iRun, edm::EventSetup const&)
 {
+  if (isMC && storeLHERawWeights) {
+    edm::Handle<LHERunInfoProduct> rawRunInfo;
+    iRun.getByLabel(edm::InputTag("externalLHEProducer"), rawRunInfo);
+    std::ostringstream header;
+    if (rawRunInfo.isValid()) {
+      for (auto item = rawRunInfo->headers_begin(); item != rawRunInfo->headers_end(); ++item) {
+        header << "<" << item->tag() << ">\n";
+        for (auto const& line : item->lines()) header << line;
+        header << "</" << item->tag() << ">\n";
+      }
+    } else header << "MISSING_LHE_RUN_INFO";
+    edm::Service<TFileService> fs;
+    fs->make<TNamed>(("LHERunHeader_" + std::to_string(iRun.run())).c_str(), header.str().c_str());
+  }
 }
 
 // ------------ method called when starting to processes a luminosity block  ------------
@@ -3014,6 +3167,9 @@ void HZZ4lNtupleMaker::BookAllBranches(){
   myTree->Book("ZZMassErr",ZZMassErr, false);
   myTree->Book("ZZMassErrCorr",ZZMassErrCorr, false);
   myTree->Book("ZZMassPreFSR",ZZMassPreFSR, false);
+  myTree->Book("D_bkg",D_bkg_HIG25003, false);
+  myTree->Book("D_int",D_int_HIG25003, false);
+  myTree->Book("EventCat_HIG25003",EventCat_HIG25003, false);
   myTree->Book("ZZsel",ZZsel, false);
   myTree->Book("ZZPt",ZZPt, false);
   myTree->Book("ZZEta",ZZEta, false);
@@ -3087,7 +3243,7 @@ void HZZ4lNtupleMaker::BookAllBranches(){
   myTree->Book("LepSigma_Rho_Up",LepSigma_Rho_Up, false);
   myTree->Book("LepSigma_Rho_Dn",LepSigma_Rho_Dn, false);
   myTree->Book("LepSigma_Phi_Up",LepSigma_Phi_Up, false);
-  myTree->Book("LepSigma_Phi_Dn",LepSigma_Phi_Up, false);
+  myTree->Book("LepSigma_Phi_Dn",LepSigma_Phi_Dn, false);
 
   myTree->Book("fsrPt",fsrPt, false);
   myTree->Book("fsrEta",fsrEta, false);
@@ -3102,6 +3258,12 @@ void HZZ4lNtupleMaker::BookAllBranches(){
 
   //Jet variables
   myTree->Book("JetPt",JetPt, failedTreeLevel >= minimalFailedTree);
+  if (storeMELAJetCounts) {
+    myTree->Book("HIG25003MELAJetCounts", HIG25003MELAJetCounts, false);
+    myTree->Book("HIG25003MELABTagCounts", HIG25003MELABTagCounts, false);
+    myTree->Book("HIG25003MELABTagCountUp", HIG25003MELABTagCountUp, false);
+    myTree->Book("HIG25003MELABTagCountDn", HIG25003MELABTagCountDn, false);
+  }
   myTree->Book("JetEta",JetEta, failedTreeLevel >= minimalFailedTree);
   myTree->Book("JetPhi",JetPhi, failedTreeLevel >= minimalFailedTree);
   myTree->Book("JetMass",JetMass, failedTreeLevel >= minimalFailedTree);
@@ -3394,6 +3556,30 @@ void HZZ4lNtupleMaker::BookAllBranches(){
     }
 
     myTree->Book("LHEPDFScale", LHEPDFScale, failedTreeLevel >= minimalFailedTree);
+    myTree->Book("GenPSWeightCount", GenPSWeightCount, failedTreeLevel >= minimalFailedTree);
+    myTree->Book("PythiaWeightFullAvailable", PythiaWeightFullAvailable, failedTreeLevel >= minimalFailedTree);
+    if (storeLHERawWeights) {
+      myTree->Book("GenPSWeights", GenPSWeights, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFPresent", GenPDFPresent, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFScale", GenPDFScale, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFx1", GenPDFx1, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFx2", GenPDFx2, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFvalue1", GenPDFvalue1, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFvalue2", GenPDFvalue2, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFid1", GenPDFid1, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("GenPDFid2", GenPDFid2, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawOriginalWeight", LHERawOriginalWeight, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawPDFCentralWeight", LHERawPDFCentralWeight, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawMemberZeroWeight", LHERawMemberZeroWeight, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHEPDFCentralWeightFactor", LHEPDFCentralWeightFactor, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawWeightSchemaVersion", LHERawWeightSchemaVersion, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawPDFCentralWeightID", LHERawPDFCentralWeightID, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawMemberZeroWeightID", LHERawMemberZeroWeightID, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHEPDFVariationWeightIDs", LHEPDFVariationWeightIDs, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHEPDFVariationMode", LHEPDFVariationMode, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawWeights", LHERawWeights, failedTreeLevel >= minimalFailedTree);
+      myTree->Book("LHERawWeightIDs", LHERawWeightIDs, failedTreeLevel >= minimalFailedTree);
+    }
     myTree->Book("LHEweight_QCDscale_muR1_muF1", LHEweight_QCDscale_muR1_muF1, failedTreeLevel >= minimalFailedTree);
     myTree->Book("LHEweight_QCDscale_muR1_muF2", LHEweight_QCDscale_muR1_muF2, failedTreeLevel >= minimalFailedTree);
     myTree->Book("LHEweight_QCDscale_muR1_muF0p5", LHEweight_QCDscale_muR1_muF0p5, failedTreeLevel >= minimalFailedTree);

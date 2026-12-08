@@ -137,6 +137,32 @@ extern "C" int categoryMor18(
 			     bool useQGTagging = false
 			     );
 
+//---------- HIG-25-003 off-shell categorization
+//
+// Compact category mapping used by the kappa_lambda/HIG-25-003 workflow:
+// 0 = Untagged, 1 = VBF-tagged, 2 = VH-tagged.
+
+enum CategoryHIG25003 {
+  UntaggedHIG25003  = 0,
+  VBFTaggedHIG25003 = 1,
+  VHTaggedHIG25003  = 2
+};
+
+extern "C" int categoryHIG25003(
+			     int nExtraLep,
+			     int nCleanedJetsPt30,
+			     int nCleanedJetsPt30BTagged_bTagSF,
+			     float p_JJQCD_SIG_ghg2_1_JHUGen_JECNominal,
+			     float p_JJVBF_SIG_ghv1_1_JHUGen_JECNominal,
+			     float p_HadWH_SIG_ghw1_1_JHUGen_JECNominal,
+			     float p_HadZH_SIG_ghz1_1_JHUGen_JECNominal,
+			     float p_HadWH_mavjj_JECNominal,
+			     float p_HadWH_mavjj_true_JECNominal,
+			     float p_HadZH_mavjj_JECNominal,
+			     float p_HadZH_mavjj_true_JECNominal,
+			     float ZZMass
+			     );
+
 
 //---------- Run II Legacy categorization
 

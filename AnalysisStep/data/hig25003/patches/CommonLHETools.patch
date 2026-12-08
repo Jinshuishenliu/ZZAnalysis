@@ -1,0 +1,927 @@
+diff --git a/LHEHandler/interface/LHEHandler.h b/LHEHandler/interface/LHEHandler.h
+index 9e00691..9a993c5 100644
+--- a/LHEHandler/interface/LHEHandler.h
++++ b/LHEHandler/interface/LHEHandler.h
+@@ -59,6 +59,12 @@ public:
+   MELACandidate* getBestCandidate();
+   float const& getLHEOriginalWeight() const; // Weight written in the <event> block
+   float const& getMemberZeroWeight() const; // Weight from POWHEG before JHUGen reweighting, taken from alternate weight 1001. If there are no alternative weights, this is the same as the LHEOriginalWeight.
++  double getSelectedPDFCentralWeight() const{ return rawPDFCentralWeight; }
++  std::string const& getSelectedPDFCentralWeightID() const{ return rawPDFCentralWeightID; }
++  double getRawMemberZeroWeight() const{ return rawMemberZeroWeight; }
++  std::string const& getRawMemberZeroWeightID() const{ return rawMemberZeroWeightID; }
++  std::vector<std::string> const& getSelectedPDFVariationIDs() const{ return rawPDFVariationIDs; }
++  int getSelectedPDFVariationMode() const{ return rawPDFVariationMode; }
+   float const& getWeightRescale() const; // The weight rescale accounts for your choice of the PDFs relative to the nominal PDF used in MC generation. Nominal weight should be getLHEOriginalWeight() * getWeightRescale().
+   float getLHEWeight(unsigned int whichWeight, float defaultValue=1) const; // = {Weights written in LHE weight variations} / getLHEOriginalWeight()
+   float getLHEWeight_PDFVariationUpDn(char const& whichUpDn, float defaultValue=1) const; // = {Weights written in LHE weight variations} / getLHEOriginalWeight()
+@@ -110,6 +116,12 @@ protected:
+ 
+   float defaultMemberZeroWeight;
+   float defaultWeightScale;
++  double rawPDFCentralWeight;
++  double rawMemberZeroWeight;
++  std::string rawPDFCentralWeightID;
++  std::string rawMemberZeroWeightID;
++  std::vector<std::string> rawPDFVariationIDs;
++  int rawPDFVariationMode;
+   float LHEOriginalWeight;
+   std::vector<float> LHEWeight;
+   std::vector<float> LHEWeight_PDFVariationUpDn;
+diff --git a/LHEHandler/src/LHEHandler.cc b/LHEHandler/src/LHEHandler.cc
+index 275d23a..d7b82e6 100644
+--- a/LHEHandler/src/LHEHandler.cc
++++ b/LHEHandler/src/LHEHandler.cc
+@@ -12,6 +12,7 @@
+ #include "TLorentzVector.h"
+ #include "TString.h"
+ #include "LHEHandler.h"
++#include "HZJPowhegWeights.h"
+ 
+ typedef std::vector<int> vectorInt;
+ typedef std::vector<std::pair<int, int>> vectorIntPair;
+@@ -100,6 +101,12 @@ void LHEHandler::clear(){
+   LHEOriginalWeight=1;
+   defaultMemberZeroWeight=1;
+   defaultWeightScale=1;
++  rawPDFCentralWeight=1.;
++  rawMemberZeroWeight=1.;
++  rawPDFCentralWeightID.clear();
++  rawMemberZeroWeightID.clear();
++  rawPDFVariationIDs.clear();
++  rawPDFVariationMode=useNone;
+ }
+ 
+ MELAEvent* LHEHandler::getEvent(){ return genEvent; }
+@@ -352,41 +359,99 @@ void LHEHandler::readEvent(){
+   bool found_defaultWeightScale=false;
+ 
+   PDFVariationMode pdfVarMode = useNone;
+-  for (const auto& weight : (*lhe_evt)->weights()){
++  double firstScaleWeightRaw = (*lhe_evt)->originalXWGTUP();
++  std::string firstScaleWeightID;
++  std::vector<LHEEventProduct::WGT> const emptyWeights;
++  auto const* weightsToParse = &(*lhe_evt)->weights();
++  if (check_Run2_20161718_ULconfig()) {
++    try {
++      auto metadata = hig25003hzj::layout(LHEHeader);
++      if (metadata) {
++        int targetPDF = 325300;
++        int members = 103;
++        int mode = useHessian;
++        if (pdfChoice == tryNNPDF30) {
++          if (orderChoice == tryNLO) { targetPDF = 292200; mode = useMC; }
++          else if (orderChoice == tryLO) { targetPDF = 263000; members = 1; mode = useNone; }
++          else { targetPDF = 292600; members = 1; mode = useNone; }
++        } else if (orderChoice == tryNLO) targetPDF = 305800;
++        else if (orderChoice == tryLO) { targetPDF = 315200; members = 1; mode = useNone; }
++        auto result = hig25003hzj::evaluate(*metadata, (*lhe_evt)->weights(), targetPDF, members, mode);
++        rawMemberZeroWeight = result.nativeWeight;
++        rawMemberZeroWeightID = result.nativeID;
++        defaultMemberZeroWeight = result.nativeWeight;
++        rawPDFCentralWeight = result.centralWeight;
++        rawPDFCentralWeightID = result.centralID;
++        defaultWeightScale = result.centralWeight;
++        LHEWeight.assign(result.scaleWeights.begin(), result.scaleWeights.end());
++        LHEPDFVariationWgt.assign(result.variations.begin(), result.variations.end());
++        rawPDFVariationIDs = result.variationIDs;
++        pdfVarMode = static_cast<PDFVariationMode>(result.variationMode);
++        found_defaultMemberZeroWeight = true;
++        found_defaultWeightScale = true;
++        weightstype = powheg;
++        weightsToParse = &emptyWeights;
++      }
++    } catch (std::exception const& error) {
++      throw cms::Exception("LHEWeights") << error.what();
++    }
++  }
++  for (const auto& weight : *weightsToParse){
+     int wgtid;
+     // We don't use non-numerical indices, but they exist in some 2016 MC samples
+     try{ wgtid = stoi(weight.id.c_str()); }
+     catch (std::invalid_argument& e){ continue; }
+ 
+     float wgtval = weight.wgt;
++    const auto selectPDFCentralWeight = [&]() {
++      rawPDFCentralWeight = weight.wgt;
++      rawPDFCentralWeightID = weight.id;
++      return wgtval;
++    };
++    const auto selectMemberZeroWeight = [&]() {
++      rawMemberZeroWeight = weight.wgt;
++      rawMemberZeroWeightID = weight.id;
++      return wgtval;
++    };
++    const auto selectScaleWeight = [&]() {
++      if (LHEWeight.empty()) {
++        firstScaleWeightRaw = weight.wgt;
++        firstScaleWeightID = weight.id;
++      }
++      return wgtval;
++    };
++    const auto selectPDFVariationWeight = [&]() {
++      rawPDFVariationIDs.push_back(weight.id);
++      return wgtval;
++    };
+     //cout << "PDF id = " << PDFid.at(0) << " " << wgtid << " -> " << wgtval << endl;
+     if (check_Run2_2016_preULconfig()){
+       // Do not assign defaultMemberZeroWeight or defaultWeightScale. This will be handled correctly later on via LHEWeight[0].
+       if (weightstype == unknown && 1001 <= wgtid && wgtid <= 1009){ // This is the NNPDF 3.0 NLO central value and muR/muF variations
+-        LHEWeight.push_back(wgtval);
++        LHEWeight.push_back(selectScaleWeight());
+       }
+       else if (weightstype == unknown && (wgtid == 2000 || wgtid == 2001)){ // This is the NNPDF 3.0 NLO variations, but do nothing if wgtid == 2000 since it is the central value
+         weightstype = powheg;
+         if (wgtid == 2001){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useMC;
+         }
+       }
+       else if (weightstype == powheg && 2001 <= wgtid && wgtid <= 2102){ // This is the NNPDF 3.0 NLO variations
+-        LHEPDFVariationWgt.push_back(wgtval);
++        LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+         if (pdfVarMode == useNone) pdfVarMode = useMC;
+       }
+ 
+       else if (weightstype == unknown && wgtid == 1){ // This is the NNPDF 3.0 LO a_s=0.130 central value
+         weightstype = madgraph_0offset;
+-        LHEWeight.push_back(wgtval);
++        LHEWeight.push_back(selectScaleWeight());
+       }
+       else if (weightstype == madgraph_0offset && 2 <= wgtid && wgtid <= 9){ // This is the NNPDF 3.0 LO a_s=0.130 muR/muF variations
+-        LHEWeight.push_back(wgtval);
++        LHEWeight.push_back(selectScaleWeight());
+       }
+       else if (weightstype == madgraph_0offset && 10 <= wgtid && wgtid <= 110){ // This is the NNPDF 3.0 LO a_s=0.130 PDF variations
+         // Notice that there could be 101 variations. This is handled later.
+-        LHEPDFVariationWgt.push_back(wgtval);
++        LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+         if (pdfVarMode == useNone) pdfVarMode = useMC;
+       }
+ 
+@@ -394,7 +459,7 @@ void LHEHandler::readEvent(){
+         weightstype = madgraph_1000offset;
+       }
+       else if (weightstype == madgraph_1000offset && 1011 <= wgtid && wgtid <= 1112){ // These are the NNPDF 3.0 NLO PDF and a_s variations
+-        LHEPDFVariationWgt.push_back(wgtval);
++        LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+         if (pdfVarMode == useNone) pdfVarMode = useMC;
+       }
+     }
+@@ -402,23 +467,23 @@ void LHEHandler::readEvent(){
+       if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_POWHEG_MadSpin_Case1){ // This is actually POWHEG, but sort of in some weird order
+         weightstype = powheg;
+         if (1001 <= wgtid && wgtid <= 1009){
+-          LHEWeight.push_back(wgtval);
++          LHEWeight.push_back(selectScaleWeight());
+         }
+         else if (wgtid == 2000){ // This is the NNPDF 3.1 NNLO central value, but do nothing
+-          defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (2001 <= wgtid && wgtid <= 2102){ // These are more NNLO variations
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+         else if (2200 <= wgtid && wgtid <= 2302){ // These are the NNPDF3.1 NLO and variations
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-            if (wgtid == 2200){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 2200){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useMC;
+             }
+           }
+@@ -427,19 +492,19 @@ void LHEHandler::readEvent(){
+         else if (2400 <= wgtid && wgtid <= 2500){ /* These are the NNPDF 3.0 NLO pdf and MC variations, but do nothing because there is a better one! */ }
+         else if (wgtid == 2600){ /* do nothing, this is NNPDF 3.0 LO with a_s=0.118, no variations */ }
+         else if (wgtid == 2800){ // This is the LO pdf for NNPDF 3.0 with a_s=0.130, no variations
+-          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (3000 <= wgtid && wgtid <= 3102){ // These are the NNPDF 3.0 NLO pdf and MC variations
+           if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-            if (wgtid == 3000){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 3000){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useMC;
+             }
+           }
+         }
+         else if (wgtid == 3200){ // This is the NNLO pdf for NNPDF 3.0, no variations
+-          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+ 
+         else if (1500 <= wgtid && wgtid <= 1602) { /*do nothing, these are other various weights*/ }
+@@ -454,23 +519,23 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_LO_as_0130_Madgraph_0offset_Case1){
+         //Madgraph 0 offset
+         weightstype = madgraph_0offset;
+-        if (1 <= wgtid && wgtid <= 9) LHEWeight.push_back(wgtval);
++        if (1 <= wgtid && wgtid <= 9) LHEWeight.push_back(selectScaleWeight());
+         else if (wgtid == 10){ // Begins NNPDF 3.1 LO a_s=0.130
+-          defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (11 <= wgtid && wgtid <= 110){ // These are the NNPDF 3.1 LO PDF (<=110) variations (MC-type)
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+         else if (111 <= wgtid && wgtid <= 213){
+           /*These are the NNPDF 3.1 NNLO PDF and a_s variations (Hessian-type)*/
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNNLO){
+-            if (wgtid == 111){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 111){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useHessian;
+             }
+           }
+@@ -480,9 +545,9 @@ void LHEHandler::readEvent(){
+         else if (222 <= wgtid && wgtid <= 324){
+           /*These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)*/
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-            if (wgtid == 222){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 222){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useHessian;
+             }
+           }
+@@ -491,18 +556,18 @@ void LHEHandler::readEvent(){
+         else if (1074 <= wgtid && wgtid <= 1176){
+           /*These are the NNPDF 3.0 NLO PDF and a_s variations (Hessian-type)*/
+           if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-            if (wgtid == 1074){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 1074){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useMC;
+             }
+           }
+         }
+         else if (wgtid == 1177){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-          if (pdfChoice==tryNNPDF30 && orderChoice==tryNNLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && orderChoice==tryNNLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (wgtid == 1180){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (1177 <= wgtid && wgtid <= 1180){ /*do nothing, these are other various weights*/ }
+ 
+@@ -516,15 +581,15 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_mc_hessian_pdfas_Madgraph_1000offset_Case1){
+         weightstype = madgraph_1000offset;
+         if (1001 <= wgtid && wgtid <= 1009){
+-          LHEWeight.push_back(wgtval);
++          LHEWeight.push_back(selectScaleWeight());
+         }
+         else if (wgtid == 1010){ // This is member 0 of NNPDF31_nnlo_as_0118_mc_hessian_pdfas variations
+-          defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (1011 <= wgtid && wgtid <= 1112){ // These are the NNPDF31_nnlo_as_0118_mc_hessian_pdfas variations with a_s (Hessian-type)
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -533,9 +598,9 @@ void LHEHandler::readEvent(){
+         else if (1317 <= wgtid && wgtid <= 1324){ /*do nothing, these are weights for NNPDF 3.1 NNLO PDFs with different a_s values*/ }
+         else if (1325 <= wgtid && wgtid <= 1427){ // These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-            if (wgtid == 1325){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 1325){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useHessian;
+             }
+           }
+@@ -543,21 +608,21 @@ void LHEHandler::readEvent(){
+         else if (1428 <= wgtid && wgtid <= 2176){ /*do nothing, these are weights for other PDFs*/ }
+         else if (2177 <= wgtid && wgtid <= 2279){ // These are the NNPDF 3.0 NLO PDF and MC variations
+           if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-            if (wgtid == 2177){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 2177){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useMC;
+             }
+           }
+         }
+         else if (wgtid == 2280){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (wgtid == 2282){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (wgtid == 2284){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (2280 <= wgtid && wgtid <= 2284){ /*do nothing, these are other various weights*/ }
+ 
+@@ -571,16 +636,16 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_mc_hessian_pdfas_Madgraph_1000offset_Case2){
+         weightstype = madgraph_1000offset;
+         if (1001 <= wgtid && wgtid <= 1045){
+-          if (wgtid % 5 == 1) LHEWeight.push_back(wgtval);
++          if (wgtid % 5 == 1) LHEWeight.push_back(selectScaleWeight());
+         }
+         else if (1046 <= wgtid && wgtid <= 1047){ /* do nothing */ }
+         else if (wgtid == 1048){ // This is member 0 of NNPDF31_nnlo_as_0118_mc_hessian_pdfas variations
+-          defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (1049 <= wgtid && wgtid <= 1150){ // These are the NNPDF31_nnlo_as_0118_mc_hessian_pdfas variations with a_s (Hessian-type)
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -589,9 +654,9 @@ void LHEHandler::readEvent(){
+         else if (1355 <= wgtid && wgtid <= 1362){ /*do nothing, these are weights for NNPDF 3.1 NNLO PDFs with different a_s values*/ }
+         else if (1363 <= wgtid && wgtid <= 1465){ // These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-            if (wgtid == 1363){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 1363){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useHessian;
+             }
+           }
+@@ -599,21 +664,21 @@ void LHEHandler::readEvent(){
+         else if (1466 <= wgtid && wgtid <= 2214){ /*do nothing, these are weights for other PDFs*/ }
+         else if (2215 <= wgtid && wgtid <= 2317){ // These are the NNPDF 3.0 NLO PDF and MC variations
+           if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-            if (wgtid == 2215){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            if (wgtid == 2215){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+             else{
+-              LHEPDFVariationWgt.push_back(wgtval);
++              LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+               if (pdfVarMode == useNone) pdfVarMode = useMC;
+             }
+           }
+         }
+         else if (wgtid == 2318){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (wgtid == 2320){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (wgtid == 2322){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+         }
+         else if (2318 <= wgtid && wgtid <= 2322){ /*do nothing, these are other various weights*/ }
+ 
+@@ -628,16 +693,16 @@ void LHEHandler::readEvent(){
+       //Madgraph 0 offset
+       if (weightstype == unknown && wgtid == 1){
+         weightstype = madgraph_0offset;
+-        LHEWeight.push_back(wgtval);
++        LHEWeight.push_back(selectScaleWeight());
+       }
+-      else if (weightstype == madgraph_0offset && 2 <= wgtid && wgtid <= 9) LHEWeight.push_back(wgtval);
++      else if (weightstype == madgraph_0offset && 2 <= wgtid && wgtid <= 9) LHEWeight.push_back(selectScaleWeight());
+       else if (weightstype == madgraph_0offset && wgtid == 10){ // Begins NNPDF 3.1 NNLO a_s=0.118
+-        defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_0offset && 11 <= wgtid && wgtid <= 112){ // These are the NNPDF 3.1 NNLO PDF (<=110) and a_s (111, 112) variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useHessian;
+         }
+       }
+@@ -646,39 +711,46 @@ void LHEHandler::readEvent(){
+       else if (weightstype == madgraph_0offset && 121 <= wgtid && wgtid <= 223){
+         /*These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)*/
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 121){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 121){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+       }
+       else if (weightstype == madgraph_0offset && 973 <= wgtid && wgtid <= 1075){ // These are the NNPDF 3.0 NLO PDF and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 973){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 973){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (weightstype == madgraph_0offset && wgtid == 1076){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_0offset && wgtid == 1078){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_0offset && wgtid == 1080){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
++      }
++      else if (weightstype == madgraph_0offset && wgtid >= 224){
++        /*
++        All madgraph_0offset PDF/QCD variations supported by this handler are matched above.
++        Some UL MadGraph samples, including the HIG-25-003 light-Yukawa signal samples, keep
++        additional auxiliary PDF members beyond id 1080; they are not used by the configured
++        NNPDF30/NLO summary weights and should not make the job fail.
++        */
+       }
+-      else if (weightstype == madgraph_0offset && 224 <= wgtid && wgtid <= 1080){ /*do nothing, these are other various weights*/ }
+ 
+       //QCD variations for all the other weight types
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == unknown && 1001 <= wgtid && wgtid <= 1045){
+-        if (wgtid % 5 == 1) LHEWeight.push_back(wgtval);
++        if (wgtid % 5 == 1) LHEWeight.push_back(selectScaleWeight());
+       }
+       else if (weightstype == unknown && 1001 <= wgtid && wgtid <= 1009){
+-        LHEWeight.push_back(wgtval);
++        LHEWeight.push_back(selectScaleWeight());
+       }
+ 
+       //Madgraph 1000 offset
+@@ -688,13 +760,13 @@ void LHEHandler::readEvent(){
+         (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && wgtid == 1046 && weightstype == unknown)
+         ){ // Begins NNPDF 3.1 NNLO a_s=0.118
+         weightstype = madgraph_1000offset;
+-        defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       // specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 with madgraph_1000offset
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1047 <= wgtid && wgtid <= 1148){ // These are the NNPDF 3.1 NNLO PDF and a_s variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useHessian;
+         }
+       }
+@@ -702,9 +774,9 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1149 <= wgtid && wgtid <= 1156){ /*do nothing, these are other NNLO a_s value variations*/ }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1157 <= wgtid && wgtid <= 1259){ // These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 1157){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1157){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -712,57 +784,57 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1260 <= wgtid && wgtid <= 2008){ /*do nothing, these are other various weights*/ }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 2009 <= wgtid && wgtid <= 2111){ // These are the NNPDF 3.0 NLO PDF and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 2009){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 2009){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && wgtid == 2112){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && wgtid == 2114){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && wgtid == 2116){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 2112 <= wgtid && wgtid <= 2116){ /*do nothing, these are other various weights*/ }
+       // specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 with madgraph_1000offset
+       else if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1011 <= wgtid && wgtid <= 1110){ // These are the NNPDF 3.1 NNLO PDF variations (MC-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useMC;
+         }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1575 <= wgtid && wgtid <= 1675){ // These are the NNPDF 3.1 NLO PDF variations (MC-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 1575){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1575){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && 1779 <= wgtid && wgtid <= 1881){ // These are the NNPDF 3.0 NLO PDF and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 1779){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1779){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset && wgtid == 1778){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_nf_4_Madgraph_1000offset_Case1 && weightstype == madgraph_1000offset){ /*Ignore all other weights*/ }
+       // specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 with madgraph_1000offset
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && wgtid == 1011){ /*do nothing; this is just idiotic storage...*/ }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 1012 <= wgtid && wgtid <= 1113){ // These are the NNPDF 3.1 NNLO PDF (<=1110) and a_s (1111, 1112) variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useHessian;
+         }
+       }
+@@ -770,9 +842,9 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 1114 <= wgtid && wgtid <= 1121){ /*do nothing, these are other NNLO a_s value variations*/ }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 1122 <= wgtid && wgtid <= 1224){ // These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 1122){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1122){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -780,27 +852,27 @@ void LHEHandler::readEvent(){
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 1225 <= wgtid && wgtid <= 1973){ /*do nothing, these are other various weights*/ }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 1974 <= wgtid && wgtid <= 2076){ // These are the NNPDF 3.0 NLO PDF and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 1974){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1974){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && wgtid == 2077){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && wgtid == 2079){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && wgtid == 2081){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (specialPDF_NNPDF31_NNLO_as_0118_Madgraph_1000offset_Case2 && weightstype == madgraph_1000offset && 2077 <= wgtid && wgtid <= 2081){ /*do nothing, these are other various weights*/ }
+       // Regular madgraph_1000offset
+       else if (weightstype == madgraph_1000offset && 1011 <= wgtid && wgtid <= 1112){ // These are the NNPDF 3.1 NNLO PDF (<=1110) and a_s (1111, 1112) variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-          LHEPDFVariationWgt.push_back(wgtval);
++          LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+           if (pdfVarMode == useNone) pdfVarMode = useHessian;
+         }
+       }
+@@ -808,9 +880,9 @@ void LHEHandler::readEvent(){
+       else if (weightstype == madgraph_1000offset && 1113 <= wgtid && wgtid <= 1120){ /*do nothing, these are other NNLO a_s value variations*/ }
+       else if (weightstype == madgraph_1000offset && 1121 <= wgtid && wgtid <= 1223){ // These are the NNPDF 3.1 NLO PDF and a_s variations (Hessian-type)
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 1121){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1121){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -818,21 +890,21 @@ void LHEHandler::readEvent(){
+       else if (weightstype == madgraph_1000offset && 1224 <= wgtid && wgtid <= 1972){ /*do nothing, these are other various weights*/ }
+       else if (weightstype == madgraph_1000offset && 1973 <= wgtid && wgtid <= 2075){ // These are the NNPDF 3.0 NLO PDF and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 1973){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1973){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+       else if (weightstype == madgraph_1000offset && wgtid == 2076){ // This is NNPDF 3.0 NNLO with a_s=0.118, no variations
+-        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_1000offset && wgtid == 2078){ // This is NNPDF 3.1 LO with a_s=0.130, no variations
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_1000offset && wgtid == 2080){ // This is NNPDF 3.0 LO with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == madgraph_1000offset && 2076 <= wgtid && wgtid <= 2080){ /*do nothing, these are other various weights*/ }
+ 
+@@ -841,23 +913,23 @@ void LHEHandler::readEvent(){
+         weightstype = powheg;
+         if (specialPDF_NNPDF30_NLO_nf_4_pdfas_Madgraph_1000offset_POWHEGStyle_Case1){ // How fun is that?! This special case is actually an NNPDF 3.0 NLO type!
+           if (wgtid == 2000){
+-            defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-            if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF30) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++            if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF30) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           }
+           else if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF30) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNLO)){
+             // Do not assign defaultMemberZeroWeight or defaultWeightScale. This will be handled correctly later on via LHEWeight[0].
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+         else{
+           if (wgtid == 2000){
+-            defaultMemberZeroWeight = wgtval; found_defaultMemberZeroWeight=true;
+-            if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++            defaultMemberZeroWeight = selectMemberZeroWeight(); found_defaultMemberZeroWeight=true;
++            if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           }
+           else if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+             // Do not assign defaultMemberZeroWeight or defaultWeightScale. This will be handled correctly later on via LHEWeight[0].
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -865,13 +937,13 @@ void LHEHandler::readEvent(){
+       else if (weightstype == powheg && 2001 <= wgtid && wgtid <= 2102){ // These are more NNLO variations
+         if (specialPDF_NNPDF30_NLO_nf_4_pdfas_Madgraph_1000offset_POWHEGStyle_Case1){ // How fun is that?! This special case is actually an NNPDF 3.0 NLO type!
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF30) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+         else{
+           if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -879,31 +951,31 @@ void LHEHandler::readEvent(){
+       else if (weightstype == powheg && 2103 <= wgtid && wgtid <= 2111){ /*do nothing, these are other a_s variations*/ }
+       else if (weightstype == powheg && 1500 <= wgtid && wgtid <= 1602){ // These are the NNPDF 3.0 NLO pdf and MC variations
+         if (pdfChoice==tryNNPDF30 && orderChoice==tryNLO){
+-          if (wgtid == 1500){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 1500){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useMC;
+           }
+         }
+       }
+ 
+       else if (weightstype == powheg && wgtid == 1700){ // This is the NNLO pdf for NNPDF 3.0, no variations
+-        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && (orderChoice==keepDefaultQCDOrder || orderChoice==tryNNLO)){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == powheg && wgtid == 1850){ // This is the LO pdf for NNPDF 3.1 with a_s=0.130, no variations
+-        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == powheg && wgtid == 1950){ // This is the LO pdf for NNPDF 3.0 with a_s=0.130, no variations
+-        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++        if (pdfChoice==tryNNPDF30 && orderChoice==tryLO){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+       }
+       else if (weightstype == powheg && (wgtid == 1800 || wgtid == 1900)){ /*do nothing, these are LO pdfs*/ }
+       else if (weightstype == powheg && wgtid >= 4000)                  { /*do nothing, these are other various weights*/ }
+ 
+       else if (weightstype == powheg && 3000 <= wgtid && wgtid <= 3102){ // These are the NNPDF3.1 NLO and variations
+         if ((pdfChoice==keepDefaultPDF || pdfChoice==tryNNPDF31) && orderChoice==tryNLO){
+-          if (wgtid == 3000){ defaultWeightScale = wgtval; found_defaultWeightScale = true; }
++          if (wgtid == 3000){ defaultWeightScale = selectPDFCentralWeight(); found_defaultWeightScale = true; }
+           else{
+-            LHEPDFVariationWgt.push_back(wgtval);
++            LHEPDFVariationWgt.push_back(selectPDFVariationWeight());
+             if (pdfVarMode == useNone) pdfVarMode = useHessian;
+           }
+         }
+@@ -939,12 +1011,18 @@ void LHEHandler::readEvent(){
+   if (!found_defaultMemberZeroWeight){
+     if (!LHEWeight.empty()) defaultMemberZeroWeight = LHEWeight.at(0);
+     else defaultMemberZeroWeight = LHEOriginalWeight;
++    rawMemberZeroWeight = firstScaleWeightRaw;
++    rawMemberZeroWeightID = firstScaleWeightID;
+   }
+   // defaultWeightScale is the central weight of the alternative PDFChoice or QCDOrderChoice weights.
+   // It serves the same purpose as defaultMemberZeroWeight, but it belongs to the PDF variations that are actually picked by this program.
+   // It might not exist if the deafult PDF and QCD order is chosen and member 0 of the variations for this set is skipped (i.e. found_defaultMemberZeroWeight==false).
+   // Therefore, if it doesn't exist, assign defaultMemberZeroWeight value to it.
+-  if (!found_defaultWeightScale) defaultWeightScale = defaultMemberZeroWeight;
++  if (!found_defaultWeightScale) {
++    defaultWeightScale = defaultMemberZeroWeight;
++    rawPDFCentralWeight = rawMemberZeroWeight;
++    rawPDFCentralWeightID = rawMemberZeroWeightID;
++  }
+   if (!LHEWeight.empty()){ // Divide LHE weights by LHEWeight[0]
+     float lheweight0 = LHEWeight.at(0);
+     for (float& w:LHEWeight) w = safeDivide(w, lheweight0);
+@@ -1008,6 +1086,9 @@ void LHEHandler::readEvent(){
+     LHEPDFVariationWgt.erase(firstalphasweight, LHEPDFVariationWgt.end());
+   }
+ 
++  rawPDFVariationIDs.resize(LHEPDFVariationWgt.size());
++  rawPDFVariationMode = pdfVarMode;
++
+   // Find the proper PDF and alphas(mZ) variations
+   if (!LHEPDFVariationWgt.empty() && defaultWeightScale!=0.f){
+     if (pdfVarMode == useMC){
+diff --git a/LHEHandler/src/HZJPowhegWeights.h b/LHEHandler/src/HZJPowhegWeights.h
+new file mode 100644
+--- /dev/null
++++ b/LHEHandler/src/HZJPowhegWeights.h
+@@ -0,0 +1,135 @@
++#ifndef HIG25003_HZJPOWHEGWEIGHTS_H
++#define HIG25003_HZJPOWHEGWEIGHTS_H
++
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <regex>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace hig25003hzj {
++  inline void require(bool valid, std::string const& message) {
++    if (!valid) throw std::runtime_error("HZJ POWHEG weight layout: " + message);
++  }
++
++  struct Definition {
++    int pdf;
++    bool scale;
++    double muR;
++    double muF;
++  };
++
++  struct Layout {
++    std::map<std::string, Definition> definitions;
++    std::map<int, std::string> pdfIDs;
++    std::vector<std::string> scaleIDs;
++  };
++
++  inline double number(std::string text) {
++    std::replace(text.begin(), text.end(), 'd', 'e');
++    std::replace(text.begin(), text.end(), 'D', 'e');
++    std::size_t consumed = 0;
++    double value = std::stod(text, &consumed);
++    require(consumed == text.size() && std::isfinite(value), "invalid numeric metadata");
++    return value;
++  }
++
++  inline std::shared_ptr<Layout const> layout(std::vector<std::string> const& header) {
++    static std::mutex mutex;
++    static std::map<std::vector<std::string>, std::shared_ptr<Layout const>> cache;
++    std::lock_guard<std::mutex> lock(mutex);
++    auto previous = cache.find(header);
++    if (previous != cache.end()) return previous->second;
++    if (cache.size() >= 8) cache.clear();
++    std::string text;
++    for (auto const& line : header) text += line;
++    static std::regex const signature(R"(<weight\s+id\s*=\s*["']3200["']\s*>\s*lhapdf\s*=\s*325300\s*</weight>)");
++    if (!std::regex_search(text, signature)) {
++      cache.emplace(header, nullptr);
++      return nullptr;
++    }
++    auto result = std::make_shared<Layout>();
++    std::map<std::pair<double, double>, std::string> scales;
++    static std::regex const weight(R"(<weight\s+id\s*=\s*["']([^"']+)["']\s*>([^<]*)</weight>)");
++    static std::regex const description(R"(\s*lhapdf\s*=\s*([0-9]+)(?:\s+renscfact\s*=\s*([^\s]+)\s+facscfact\s*=\s*([^\s]+))?\s*)");
++    for (std::sregex_iterator match(text.begin(), text.end(), weight), end; match != end; ++match) {
++      std::string identifier = (*match)[1].str();
++      std::string body = (*match)[2].str();
++      std::smatch fields;
++      require(std::regex_match(body, fields, description), "unrecognized declaration for " + identifier);
++      Definition definition{std::stoi(fields[1].str()), fields[2].matched, 1., 1.};
++      require(definition.pdf > 0, "invalid LHAPDF identifier");
++      if (definition.scale) {
++        definition.muR = number(fields[2].str());
++        definition.muF = number(fields[3].str());
++        require(definition.pdf == 325300, "scale weights do not use the native PDF");
++        require(scales.emplace(std::make_pair(definition.muR, definition.muF), identifier).second,
++                "duplicate scale coordinates");
++      } else {
++        require(result->pdfIDs.emplace(definition.pdf, identifier).second, "duplicate PDF member declaration");
++      }
++      require(result->definitions.emplace(identifier, definition).second, "duplicate header weight ID");
++    }
++    std::vector<std::pair<double, double>> const order{
++      {1., 1.}, {1., 2.}, {1., .5}, {2., 1.}, {2., 2.}, {2., .5}, {.5, 1.}, {.5, 2.}, {.5, .5}};
++    require(scales.size() == order.size(), "incomplete nine-point scale family");
++    for (auto const& coordinate : order) {
++      auto found = scales.find(coordinate);
++      require(found != scales.end(), "missing scale coordinate");
++      result->scaleIDs.push_back(found->second);
++    }
++    require(result->pdfIDs.count(325300) && result->pdfIDs.at(325300) == "3200", "native central missing");
++    require(result->pdfIDs.count(316200), "missing accompanying NNPDF31 replica family");
++    require(result->scaleIDs.front() == "1001", "unexpected native scale central");
++    cache.emplace(header, result);
++    return result;
++  }
++
++  struct Result {
++    std::string nativeID;
++    std::string centralID;
++    double nativeWeight;
++    double centralWeight;
++    int variationMode;
++    std::vector<double> scaleWeights;
++    std::vector<double> variations;
++    std::vector<std::string> variationIDs;
++  };
++
++  template <typename Weights>
++  Result evaluate(Layout const& metadata, Weights const& input, int targetPDF, int members, int mode) {
++    std::map<std::string, double> weights;
++    for (auto const& entry : input) {
++      require(metadata.definitions.count(entry.id), "event ID absent from header: " + entry.id);
++      require(std::isfinite(entry.wgt), "nonfinite event weight");
++      require(weights.emplace(entry.id, entry.wgt).second, "duplicate event weight ID");
++    }
++    require(weights.size() == metadata.definitions.size(), "event/header ID coverage differs");
++    require(metadata.pdfIDs.count(targetPDF), "requested target PDF central is absent");
++    Result result;
++    result.nativeID = metadata.scaleIDs.front();
++    result.centralID = metadata.pdfIDs.at(targetPDF);
++    result.nativeWeight = weights.at(result.nativeID);
++    result.centralWeight = weights.at(result.centralID);
++    result.variationMode = mode;
++    double nativePDF = weights.at(metadata.pdfIDs.at(325300));
++    require(std::abs(nativePDF - result.nativeWeight) <=
++            1e-6 * std::max(std::abs(nativePDF), std::abs(result.nativeWeight)), "native central cross-check differs");
++    require(result.nativeWeight != 0. || result.centralWeight == 0., "nonzero target over zero native central");
++    for (auto const& identifier : metadata.scaleIDs) result.scaleWeights.push_back(weights.at(identifier));
++    for (int offset = 1; offset < members; ++offset) {
++      auto found = metadata.pdfIDs.find(targetPDF + offset);
++      require(found != metadata.pdfIDs.end(), "requested PDF/alphaS ensemble is incomplete");
++      result.variationIDs.push_back(found->second);
++      result.variations.push_back(weights.at(found->second));
++    }
++    return result;
++  }
++}
++
++#endif
